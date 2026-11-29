@@ -213,11 +213,11 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   await vi.waitFor(() => { expect(state.beforeRead).toHaveBeenCalledOnce() })
   try {
     activate()
-    expect(state.showWorkspace).not.toHaveBeenCalled()
+    expect(state.showWorkspace).toHaveBeenCalledTimes(1)
     reading.resolve(undefined)
     await vi.waitFor(() => { expect(state.beforeWelcome).toHaveBeenCalledOnce() })
     activate()
-    expect(state.showWorkspace).not.toHaveBeenCalled()
+    expect(state.showWorkspace).toHaveBeenCalledTimes(1)
   } finally {
     reading.resolve(undefined)
     loading.resolve(undefined)
@@ -225,7 +225,8 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   await vi.waitFor(() => { expect(state.operations).toBeDefined() })
   expect(state.startHost).toHaveBeenCalledOnce()
   expect(state.loadWorkspace).toHaveBeenCalledExactlyOnceWith('dsh-app://app/')
-  expect(state.showWorkspace).not.toHaveBeenCalled()
+  // The startup reveal already showed the main window once; the welcome flow keeps it hidden.
+  expect(state.showWorkspace).toHaveBeenCalledTimes(1)
   state.loadWorkspace.mockClear()
   expect(state.welcomeLocale).toMatchObject({ id: 'zh-CN' })
   expect(await state.operations!.takeNotice()).toBeUndefined()
@@ -246,7 +247,7 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   expect(state.copy).toHaveBeenCalledTimes(2)
   await state.operations!.skip()
   expect(state.loadWorkspace).not.toHaveBeenCalled()
-  expect(state.showWorkspace).toHaveBeenCalledOnce()
+  expect(state.showWorkspace).toHaveBeenCalledTimes(2)
   expect(state.moveTopWorkspace).not.toHaveBeenCalled()
   expect(state.focusWorkspace).not.toHaveBeenCalled()
   expect(state.windowOptions).toMatchObject({
@@ -255,7 +256,7 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   })
   expect(state.closeWelcome).toHaveBeenCalledOnce()
   activate()
-  expect(state.showWorkspace).toHaveBeenCalledTimes(3)
+  expect(state.showWorkspace).toHaveBeenCalledTimes(4)
   expect(state.quit).not.toHaveBeenCalled()
   expect(state.stopHost).not.toHaveBeenCalled()
   const contents = state.contents as { mainFrame: { url: string }; send: ReturnType<typeof vi.fn> }
