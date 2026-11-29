@@ -69,6 +69,11 @@ export const DEFAULT_PROFILE_BUNDLES: readonly string[] = ['@deepseek-ai/dsh-bas
  * [admission](../../../../.agents/notes/implemented/architecture/2026-09-21-experimental-capabilities-as-optional-bundles.md)).
  */
 export const OPTIONAL_BUNDLES: readonly string[] = [
+  // The three emphasis community plugins the desktop shell ships out-of-box; the
+  // plugin page lists them first in the Official group and stays switched on.
+  'dshmarket',
+  'dsh-better-sidebar',
+  'ds-harness-remote',
   '@deepseek-ai/dsh-cua-bundle',
   '@deepseek-ai/dsh-cua-mcp',
   '@deepseek-ai/dsh-timeline',

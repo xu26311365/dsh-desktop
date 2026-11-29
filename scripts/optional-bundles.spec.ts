@@ -60,7 +60,9 @@ function profileLayers(surface: 'web' | 'desktop'): ReturnType<typeof loadOverla
   else initProfile(directory, PROFILE_TEMPLATES.web!.bundles)
   const names = readProfileManifest('test', directory).dsh?.profile?.bundles
   if (names === undefined) throw new Error(`${surface} profile has no bundle list`)
-  return names.map(name => bundle(name).patches)
+  // Registry bundles the template ships resolve their layers through the installation's own node_modules;
+  // these composition tests read workspace patch layers, so they reach the workspace members only.
+  return names.filter(name => bundles.has(name)).map(name => bundle(name).patches)
 }
 
 describe.each(['web', 'desktop'] as const)('%s optional bundle overrides', (surface) => {
@@ -120,7 +122,9 @@ describe('optional bundles', () => {
 
   // A bundle that composes a profile of its own is never layered over a GUI profile; HIDDEN_BUNDLES keeps it off the plugin page.
   const standalone = OPTIONAL_BUNDLES.filter(name => STANDALONE_PROFILE_BUNDLES.includes(name))
-  const layered = OPTIONAL_BUNDLES.filter(name => !standalone.includes(name))
+  // The registry bundles the installation ships are covered by the manager's own specs; these
+  // composition tests read workspace patch layers, so they reach the workspace members only.
+  const layered = OPTIONAL_BUNDLES.filter(name => bundles.has(name) && !standalone.includes(name))
 
   it.each(standalone)('%s composes its own profile alone over the empty root and stays off the plugin page', (name) => {
     const { patches } = bundle(name)
@@ -303,7 +307,7 @@ describe('optional bundles', () => {
       || row.name === '@deepseek-ai/dsh-tool-schedule')).toBe(false)
   })
 
-  it.each(OPTIONAL_BUNDLES)('%s resolves a title, description, and icon in both shipped languages', (name) => {
+  it.each(OPTIONAL_BUNDLES.filter(name => bundles.has(name)))('%s resolves a title, description, and icon in both shipped languages', (name) => {
     const meta = readPluginMeta(name, pathToFileURL(`${bundle(name).dir}/package.json`).href)
     expect(meta?.error).toBeUndefined()
     for (const field of [meta?.title, meta?.description]) {
