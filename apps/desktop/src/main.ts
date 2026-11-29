@@ -1562,13 +1562,10 @@ async function main(): Promise<void> {
     writeDesktopLocaleCache(app.getPath('userData'), locale.id)
     windowsLanguage = locale.id
     refreshApplicationMenu()
-    if (!enteredWorkspace && needsWelcome({ loggedIn: state.loggedIn, hasApiKey: state.hasApiKey })) {
-      // A later login must retain its own activation policy instead of replaying startup focus.
-      raiseAfterUpdate = false
-      await showWelcome()
-    } else {
-      await enterWorkspace()
-    }
+    // First launch opens the workspace directly; the native welcome window is reserved for the
+    // sign-out and credential-expiry re-entry paths (the account watchers below), where login is
+    // the native entry instead of the in-app settings page.
+    await enterWorkspace()
   }
   focusPrimaryWindow = () => {
     if (quitting) return

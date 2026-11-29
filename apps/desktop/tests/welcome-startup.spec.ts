@@ -178,7 +178,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it.each([false, true])('starts welcome onboarding without carrying update focus into login or skip (Windows update=%s)', async (updated) => {
+it.each([false, true])('opens the workspace on first launch and keeps the native welcome window for sign-out and credential expiry (Windows update=%s)', async (updated) => {
   vi.resetModules()
   vi.clearAllMocks()
   state.preference = 'zh'
@@ -215,26 +215,32 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
     activate()
     expect(state.showWorkspace).toHaveBeenCalledTimes(1)
     reading.resolve(undefined)
-    await vi.waitFor(() => { expect(state.beforeWelcome).toHaveBeenCalledOnce() })
-    activate()
-    expect(state.showWorkspace).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => { expect(state.showWorkspace).toHaveBeenCalledTimes(2) })
   } finally {
     reading.resolve(undefined)
     loading.resolve(undefined)
   }
-  await vi.waitFor(() => { expect(state.operations).toBeDefined() })
   expect(state.startHost).toHaveBeenCalledOnce()
   expect(state.loadWorkspace).toHaveBeenCalledExactlyOnceWith('dsh-app://app/')
-  // The startup reveal already showed the main window once; the welcome flow keeps it hidden.
-  expect(state.showWorkspace).toHaveBeenCalledTimes(1)
+  // First launch reveals the boot page, then enterWorkspace shows it again; the native welcome
+  // window never opens on startup.
+  expect(state.showWorkspace).toHaveBeenCalledTimes(2)
+  expect(state.beforeWelcome).not.toHaveBeenCalled()
+  expect(state.closeWelcome).not.toHaveBeenCalled()
   state.loadWorkspace.mockClear()
-  expect(state.welcomeLocale).toMatchObject({ id: 'zh-CN' })
-  expect(await state.operations!.takeNotice()).toBeUndefined()
   expect(state.dialogLocale!().id).toBe('zh-CN')
   const attemptId = 'login' as NonNullable<AccountView['attempt']>['id']
   const account: AccountView = { status: 'signed-out', links: { usageUrl: '', topUpUrl: '' },
     attempt: { id: attemptId, phase: 'waiting-browser', authorizeUrl: 'https://example.test/login' } }
   state.accountState.mockResolvedValue(account)
+  // Signing out is the native welcome window's remaining entry: the account watcher hands the
+  // launch back to it before the credential-expiry notice can arrive.
+  state.accountListener!({ ...account, status: 'credential-stored', attempt: null })
+  state.accountListener!({ ...account, status: 'signed-out', attempt: null })
+  await vi.waitFor(() => { expect(state.beforeWelcome).toHaveBeenCalledOnce() })
+  await vi.waitFor(() => { expect(state.operations).toBeDefined() })
+  expect(state.welcomeLocale).toMatchObject({ id: 'zh-CN' })
+  expect(await state.operations!.takeNotice()).toBeUndefined()
   await state.operations!.copySignInLink(attemptId)
   expect(state.copy).toHaveBeenCalledExactlyOnceWith('https://example.test/login?theme=light')
   state.nativeTheme.shouldUseDarkColors = true
@@ -247,16 +253,24 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   expect(state.copy).toHaveBeenCalledTimes(2)
   await state.operations!.skip()
   expect(state.loadWorkspace).not.toHaveBeenCalled()
-  expect(state.showWorkspace).toHaveBeenCalledTimes(2)
-  expect(state.moveTopWorkspace).not.toHaveBeenCalled()
-  expect(state.focusWorkspace).not.toHaveBeenCalled()
+  // Creation reveal + first-launch enterWorkspace + this skip.
+  expect(state.showWorkspace).toHaveBeenCalledTimes(3)
+  if (updated) {
+    // A Windows update restart raises the main window once, at the first enterWorkspace.
+    expect(state.moveTopWorkspace).toHaveBeenCalledOnce()
+    expect(state.focusWorkspace).toHaveBeenCalledOnce()
+  } else {
+    expect(state.moveTopWorkspace).not.toHaveBeenCalled()
+    expect(state.focusWorkspace).not.toHaveBeenCalled()
+  }
   expect(state.windowOptions).toMatchObject({
     ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 }, vibrancy: 'sidebar' } : {}),
     webPreferences: { contextIsolation: true, sandbox: true },
   })
   expect(state.closeWelcome).toHaveBeenCalledOnce()
   activate()
-  expect(state.showWorkspace).toHaveBeenCalledTimes(4)
+  // Reveal, first-launch enterWorkspace, the skip, and the two activation listeners.
+  expect(state.showWorkspace).toHaveBeenCalledTimes(5)
   expect(state.quit).not.toHaveBeenCalled()
   expect(state.stopHost).not.toHaveBeenCalled()
   const contents = state.contents as { mainFrame: { url: string }; send: ReturnType<typeof vi.fn> }
@@ -299,6 +313,8 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   expect(await state.operations!.takeNotice()).toBeUndefined()
   state.showWorkspace.mockClear()
   state.focusWorkspace.mockClear()
+  // A Windows update restart already raised the window at the first enterWorkspace.
+  state.moveTopWorkspace.mockClear()
   vi.stubEnv('DSH_DESKTOP_OPEN_DEVTOOLS', '1')
   state.accountListener!({ ...account, status: 'credential-stored', attempt: { id: attemptId, phase: 'succeeded' } })
   await vi.waitFor(() => { expect(state.showInactiveWorkspace).toHaveBeenCalledOnce() })
