@@ -119,6 +119,38 @@ minimumReleaseAgeExclude:
   - '@trycua/cua-driver-win32-arm64-msvc@0.28.0'
   - '@trycua/cua-driver-win32-x64-msvc@0.28.0'
   - '@trycua/cua-driver@0.28.0'
+  # The bundled community plugins pull the alpha.3 registry releases of the
+  # dsh packages their transitive dependencies name; the official lockfile
+  # resolves those through the workspace, so only this fork's rebuilt lockfile
+  # carries the published entries, which the age gate flags as fresh.
+  - '@deepseek-ai/dsh-api-gateway@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-brand@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-connection@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-file-upload@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-locale@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-conversation@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-input-trigger@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-plugin-manager@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-primitives@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-settings@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-settings-general@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-sidebar@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-slots@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-client-ui-workspace@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-deque@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-error@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-scope@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-session-persistence@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-session-projection-cache@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-spill@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-spill-local@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-storage@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-storage-domain@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-timeout@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-typert-protocol@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-typert-registry@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-util-values@0.2.3-alpha.3'
+  - '@deepseek-ai/dsh-workspace@0.2.3-alpha.3'
   # The package manager is a workspace devDependency, so its own exact pin
   # must be exempt from the release-age window that guards other packages.
   - pnpm@11.28.5
