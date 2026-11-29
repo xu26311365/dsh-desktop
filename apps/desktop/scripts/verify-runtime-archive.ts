@@ -49,5 +49,27 @@ export async function verifyRuntimeArchive(archivePath: string, expected: Deskto
     if (!entry.isFile() || !unpacked.has(path)) throw new Error(`desktop runtime: unexpected unpacked entry ${path}`)
   }
   files.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-  if (JSON.stringify(files) !== JSON.stringify(expected.files)) throw new Error('desktop runtime: ASAR integrity verification failed')
+  if (JSON.stringify(files) !== JSON.stringify(expected.files)) {
+    const actual = new Map(files.map(file => [file.path, file]))
+    const sealed = new Map(expected.files.map(file => [file.path, file]))
+    const missingInAsar = [...sealed.keys()].filter(path => !actual.has(path))
+    const extraInAsar = [...actual.keys()].filter(path => !sealed.has(path))
+    const changed = [...actual.keys()].filter(path => {
+      const asarFile = actual.get(path)
+      const sealedFile = sealed.get(path)
+      return asarFile !== undefined && sealedFile !== undefined && (asarFile.bytes !== sealedFile.bytes
+        || asarFile.sha256 !== sealedFile.sha256 || asarFile.executable !== sealedFile.executable)
+    })
+    // Bounded diagnostics: a failure must name the divergences without flooding the build log.
+    console.error(`desktop runtime: ASAR divergence: asar=${files.length} seal=${expected.files.length} `
+      + `missingInAsar=${missingInAsar.length} extraInAsar=${extraInAsar.length} changed=${changed.length}`)
+    for (const path of missingInAsar.slice(0, 40)) console.error(`  missingInAsar ${path}`)
+    for (const path of extraInAsar.slice(0, 40)) console.error(`  extraInAsar ${path}`)
+    for (const path of changed.slice(0, 40)) {
+      const asarFile = actual.get(path)
+      const sealedFile = sealed.get(path)
+      console.error(`  changed ${path} asar=${asarFile?.bytes}B seal=${sealedFile?.bytes}B`)
+    }
+    throw new Error('desktop runtime: ASAR integrity verification failed')
+  }
 }
