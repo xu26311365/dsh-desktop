@@ -1,0 +1,130 @@
+name: Package Desktop · Windows · x64 · unsigned · public runner
+
+# Fork-only variant of the official self-hosted packaging flow:
+# runs the same pnpm install + pnpm package:desktop:win:x64:unsigned on a public
+# windows-2025 runner (MSVC/Python/tar preinstalled) and uploads the installer.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-desktop-package-public
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      DSH_DESKTOP_APP_ID: com.deepseek.dsh
+      DSH_DESKTOP_PACKAGE_CACHE_DIR: D:\dsh-public-cache
+      DSH_TELEMETRY_DISABLED: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v5.0.0
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+
+      - name: Configure tool paths
+        run: |
+          New-Item -ItemType Directory -Path $env:DSH_DESKTOP_PACKAGE_CACHE_DIR -Force | Out-Null
+          node -e "const os=require('node:os'); console.log(JSON.stringify({node:process.version,cpus:os.cpus().length,totalMemoryMB:Math.round(os.totalmem()/1048576)}))"
+          pnpm store path
+          exit $LASTEXITCODE
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+        env:
+          PNPM_CONFIG_STORE_DIR: D:\dsh-public-cache\.pnpm-store
+
+      - name: Write machine-local .env.windows (unsigned test-deployment preset)
+        # The official self-hosted runner carries a hand-filled .env.windows (git ignored).
+        # Public runners have no such file: generate the minimum unsigned test preset from
+        # .env.windows.example. Policy validation still runs for win32 even when unsigned,
+        # so the test-deployment origin + nonempty allowedAuthOrigins are required.
+        run: |
+          $envWin = Join-Path (Get-Location) 'apps\desktop\.env.windows'
+          $content = @'
+            DSH_DESKTOP_APP_ID=com.deepseek.dsh
+            DSH_DESKTOP_AUTO_UPDATE_ENV=test
+            DOWNLOAD_TEST_ORIGIN=https://download.example.com
+            DSH_DESKTOP_MANDATORY_UPDATE_TEST_ORIGIN=https://download.example.com
+            DSH_DESKTOP_MANDATORY_UPDATE_CONFIG='{"allowedAuthOrigins":["https://login.example.com"]}'
+            DSH_DESKTOP_WINDOWS_COMPRESSION_LEVEL=3
+          '@
+          Set-Content -LiteralPath $envWin -Value $content -Encoding utf8
+          Write-Host "wrote $envWin"
+
+      - name: Build unsigned Windows x64 installer
+        run: pnpm run package:desktop:win:x64:unsigned --build-version 0.2.3-alpha.3
+        env:
+          PNPM_CONFIG_STORE_DIR: D:\dsh-public-cache\.pnpm-store
+
+      - name: List unsigned artifacts
+        run: |
+          $dir = 'apps\desktop\.desktop-build\targets\win-x64\unsigned-artifacts'
+          Get-ChildItem -Recurse -File $dir | ForEach-Object { '{0}  {1} bytes' -f $_.FullName, $_.Length }
+
+      - name: Upload installer
+        # Upload only the NSIS installer; win-unpacked/ and the blockmap keep the local directory
+        # but never reach the artifact, so it stays as small as the executable itself.
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: dsh-desktop-win-x64-unsigned-public
+          path: apps/desktop/.desktop-build/targets/win-x64/unsigned-artifacts/dsh-desktop-*.exe
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        # Publish one GitHub Release per build day (tag dsh-win-x64-<UTC date>) with the NSIS
+        # installer as its asset, so the binary survives beyond the 14-day artifact retention.
+        # Uses the preinstalled `gh` CLI (reads GH_TOKEN) to create the release AND stream the
+        # 300MB+ installer as an asset in one go; a hand-rolled curl under PowerShell is
+        # fragile because PowerShell passes "--data-binary @path" as a single native argument.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          $exe = Get-ChildItem 'apps\desktop\.desktop-build\targets\win-x64\unsigned-artifacts\dsh-desktop-*.exe' | Select-Object -First 1
+          if ($exe -eq $null) { throw 'no unsigned NSIS installer found in the expected directory' }
+          $tag = 'dsh-win-x64-' + [datetime]::UtcNow.ToString('yyyyMMdd')
+          # The release body is the checked-in RELEASE_NOTES.md template (upstream base,
+          # change list, plugin inventory), with the dynamic build lines injected on top.
+          # Read as UTF-8 explicitly: a windows-2025 runner's default Get-Content decodes a
+          # BOM-less UTF-8 notes file with the system code page and mangles the Chinese.
+          $notesPath = Join-Path (Get-Location) 'RELEASE_NOTES.md'
+          $notes = if (Test-Path -LiteralPath $notesPath) {
+            [System.IO.File]::ReadAllText($notesPath, [System.Text.Encoding]::UTF8)
+          } else {
+            '_notes file missing; body carries only the dynamic build lines_'
+          }
+          $dynamic = "## Build`n"
+          $dynamic += "- Commit: $env:GITHUB_SHA`n"
+          $dynamic += "- Installer: $($exe.Name) ($([math]::Round($exe.Length / 1MB, 1)) MB)`n"
+          $dynamic += "- Build log: https://github.com/$env:GH_REPO/actions/runs/$env:GITHUB_RUN_ID`n"
+          $dynamic += "- Unsigned community build; run SmartScreen/antivirus as usual."
+          $bodyText = $dynamic + "`n`n" + $notes
+          # Recreate the day's release if an earlier build already published it, so the asset
+          # always reflects the newest installer of the day (a missing tag just no-ops).
+          gh release delete $tag --yes 2>$null
+          gh release create $tag $exe.FullName `
+            --title "DSH Desktop win-x64 $tag" `
+            --notes $bodyText `
+            --prerelease `
+            --target $env:GITHUB_SHA
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed (exit $LASTEXITCODE)" }
+          Write-Host "published release $tag with $($exe.Name)"
