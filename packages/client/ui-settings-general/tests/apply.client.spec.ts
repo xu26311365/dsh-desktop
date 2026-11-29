@@ -194,7 +194,7 @@ describe('ui-settings-general apply', () => {
     const { c } = await client(mock, start)
     const row = c.ctx.slots.entries('settings.general.item').find(entry => entry.options.id === 'user-agent')!
     expect(row.locale).toBe(NS)
-    const face = (row.inject as () => UserAgentRowInjected)()
+    const face = (row.inject as unknown as () => UserAgentRowInjected)()
     expect(face.hooks.userAgent.getSnapshot()).toBe('')
     const form = c.ctx.configForms.get<UserAgentFormValue>('ui-settings-general')
     const write = vi.spyOn(form, 'set').mockResolvedValue(true)
