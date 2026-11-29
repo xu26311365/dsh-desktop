@@ -12,7 +12,20 @@ export const PROFILE_TEMPLATES: Record<string, ProfileTemplate> = {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-acp-app'],
   },
   web: {
-    bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'],
+    bundles: [
+      '@deepseek-ai/dsh-base',
+      '@deepseek-ai/dsh-web-app',
+      'dshmarket',
+      'dsh-better-sidebar',
+      'ds-harness-remote',
+      '@benrong/dsh-prompt-polish',
+      '@michengai/dsh-archive-manager',
+      'billion-context',
+      'dsh-cool-theme',
+      'dsh-context',
+      'dsh-multimedia-webui-input',
+      'meow-memory',
+    ],
   },
   headless: {
     bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-headless'],
