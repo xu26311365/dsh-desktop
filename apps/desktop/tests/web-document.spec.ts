@@ -21,6 +21,9 @@ it('serves the Web entry and assets without starting or contacting a Host', asyn
   const response = await serveWebDocument(new Request('dsh-app://app/'), root)
   const html = await response.text()
   expect(html.indexOf('Promise.withResolvers()')).toBeLessThan(html.indexOf('assets/entry.js'))
+  // The forced-dark loading palette lands before the boot script and the application entry.
+  expect(html.indexOf('dsh-next-loading-style')).toBeGreaterThan(0)
+  expect(html.indexOf('dsh-next-loading-style')).toBeLessThan(html.indexOf('Promise.withResolvers()'))
   expect(await (await serveWebDocument(new Request('dsh-app://app/assets/entry.js'), root)).text()).toContain('entryLoaded')
   expect(fetch).not.toHaveBeenCalled()
   expect((await serveWebDocument(new Request('dsh-app://app/%2e%2e%2fprivate'), root)).status).toBe(403)
