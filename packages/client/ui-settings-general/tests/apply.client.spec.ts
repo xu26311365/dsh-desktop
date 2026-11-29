@@ -16,6 +16,7 @@ import { LOCALE_SETTINGS_NAMESPACE, LocaleSettingsSchema } from '@deepseek-ai/ds
 import { inject } from '../src/client/index.ts'
 import type { DeveloperToolsRowInjected } from '../src/client/DeveloperToolsRow.tsx'
 import { HostReleasePrompt, type HostReleasePromptInjected } from '../src/client/HostReleasePrompt.tsx'
+import type { UserAgentRowInjected, UserAgentFormValue } from '../src/client/UserAgentRow.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from '../src/client/chrome.tsx'
 import type { CurrentVersionRowInjected } from '../src/client/CurrentVersionRow.tsx'
 import type { DesktopChannelRowInjected, DesktopChannelToastInjected } from '../src/client/DesktopChannelRow.tsx'
@@ -187,6 +188,19 @@ describe('ui-settings-general apply', () => {
     await row.setEnabled(false)
     expect(track).toHaveBeenCalledTimes(2)
     expect(track).toHaveBeenLastCalledWith('code_work_view_toggle', { is_enabled: false }, 300)
+  })
+
+  it('seats the user-agent override row and writes it through its own settings form', async ({ mock, start }) => {
+    const { c } = await client(mock, start)
+    const row = c.ctx.slots.entries('settings.general.item').find(entry => entry.options.id === 'user-agent')!
+    expect(row.locale).toBe(NS)
+    const face = (row.inject as () => UserAgentRowInjected)()
+    expect(face.hooks.userAgent.getSnapshot()).toBe('')
+    const form = c.ctx.configForms.get<UserAgentFormValue>('ui-settings-general')
+    const write = vi.spyOn(form, 'set').mockResolvedValue(true)
+    await face.setUserAgent('Go-http-client/1.1')
+    expect(write).toHaveBeenCalledExactlyOnceWith('userAgentOverride', 'Go-http-client/1.1')
+    write.mockRestore()
   })
 
   it('registers all eight settings dictionaries and frees the seats when its row unloads', async ({ mock, start }) => {
