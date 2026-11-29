@@ -545,7 +545,8 @@ async function main(): Promise<void> {
   const backend = new DesktopBackendController((onFailure) => {
     const host = new DesktopHostProcess(resources.node, resources.dsh, activeProject, {
       inspectPort: developmentHostInspectPort(development),
-      environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion() },
+      // DSH_TELEMETRY_DISABLED keeps the shipped build free of official telemetry regardless of the launch environment.
+      environment: { ...hostEnvironment, DSH_CLIENT_VERSION: desktopClientVersion(), DSH_TELEMETRY_DISABLED: '1' },
       primaryRuntime,
       packageManager: resources,
       frameReceiverPath: resources.frameReceiverPath,
