@@ -18,7 +18,7 @@ export interface UserAgentFormValue {
 
 /** Accepted override and its writer supplied by the settings owner. */
 export interface UserAgentRowInjected {
-  hooks: { userAgent: ObservableSnapshot<UserAgentFormValue> }
+  hooks: { userAgent: ObservableSnapshot<string> }
   setUserAgent(value: string): Promise<void>
 }
 
@@ -29,7 +29,7 @@ export interface UserAgentRowInjected {
  */
 export function UserAgentRow({ useUserAgent, setUserAgent, t }:
   PropsRuntime<'settings.general.item'> & PropsLocale<'settings'> & InjectFace<UserAgentRowInjected>) {
-  const persisted = useUserAgent(form => form.userAgentOverride ?? '')
+  const persisted = useUserAgent(value => value)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
   const write = (next: string): void => {
