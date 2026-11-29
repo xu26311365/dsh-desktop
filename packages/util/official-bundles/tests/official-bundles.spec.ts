@@ -52,8 +52,6 @@ describe('Shipped profile templates', () => {
         'ds-harness-remote',
         '@benrong/dsh-prompt-polish',
         '@michengai/dsh-archive-manager',
-        'billion-context',
-        'dsh-cool-theme',
         'dsh-context',
         'dsh-multimedia-webui-input',
         'meow-memory',
