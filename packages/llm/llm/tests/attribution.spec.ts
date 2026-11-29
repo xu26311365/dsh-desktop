@@ -5,6 +5,7 @@ import type { AppIdentity } from '@deepseek-ai/dsh-llm'
 
 // The default identity must not depend on the developer's exported suffix.
 beforeEach(() => { vi.stubEnv('DSH_USER_AGENT_SUFFIX', undefined) })
+beforeEach(() => { vi.stubEnv('DSH_USER_AGENT', undefined) })
 afterEach(() => { vi.unstubAllEnvs() })
 
 const manifest = createRequire(import.meta.url)('../package.json') as { version: string }
@@ -74,5 +75,26 @@ describe('attributionHeaders', () => {
     expect(attributionHeaders(forkIdentity)).toEqual({
       'user-agent': 'fork-agent/9.9.9 (+https://example.com/fork-agent)',
     })
+  })
+})
+
+describe('DSH_USER_AGENT', () => {
+  it('leaves attribution byte-identical when the override is unset', () => {
+    vi.stubEnv('DSH_USER_AGENT', undefined)
+    expect(attributionHeaders()).toEqual({ 'user-agent': userAgent() })
+    expect(attributionHeaders(forkIdentity)).toEqual({
+      'user-agent': 'fork-agent/9.9.9 (+https://example.com/fork-agent)',
+    })
+  })
+
+  it('replaces the User-Agent entirely, regardless of the identity argument', () => {
+    vi.stubEnv('DSH_USER_AGENT', 'Go-http-client/1.1')
+    expect(attributionHeaders()).toEqual({ 'user-agent': 'Go-http-client/1.1' })
+    expect(attributionHeaders(forkIdentity)).toEqual({ 'user-agent': 'Go-http-client/1.1' })
+  })
+
+  it('rejects a value with control characters', () => {
+    vi.stubEnv('DSH_USER_AGENT', '\u0001bad')
+    expect(() => attributionHeaders()).toThrow('DSH_USER_AGENT must be an RFC 9110 field value')
   })
 })

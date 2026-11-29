@@ -36,6 +36,9 @@ export interface AppIdentity {
 // RFC 9110 §10.1.5 `product = token ["/" product-version]`.
 const PRODUCT = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+(?:\/[!#$%&'*+.^_`|~0-9A-Za-z-]+)?$/
 
+// RFC 9110 §5.5 `field-value`: printable non-space segments joined by whitespace.
+const FIELD_VALUE = /^[\x21-\x7e]+(\s[\x21-\x7e]+)*$/
+
 /**
  * Read the launching application's `User-Agent` suffix on each use, so a launcher may set it after this module loads.
  * It is a process environment value rather than plugin `Config` because {@link attributionHeaders} runs without a
@@ -47,6 +50,21 @@ function launchSuffix(): string | undefined {
   const value = process.env.DSH_USER_AGENT_SUFFIX
   if (value === undefined || value === '') return undefined
   if (!PRODUCT.test(value)) throw new Error(`DSH_USER_AGENT_SUFFIX must be an RFC 9110 product token; got ${JSON.stringify(value)}`)
+  return value
+}
+
+/**
+ * Read the deployment-level full `User-Agent` override on each use, so a launcher may set it after this module
+ * loads (same per-call discipline as {@link launchSuffix}, no module-level cache). Set, it replaces the rendered
+ * identity entirely — white-label or target-service fingerprint alignment; unset or empty keeps the existing
+ * behavior byte-identical.
+ * @returns the validated `DSH_USER_AGENT`, or undefined when unset or empty.
+ * @throws Error when the value is not an RFC 9110 field value.
+ */
+function launchUaOverride(): string | undefined {
+  const value = process.env.DSH_USER_AGENT
+  if (value === undefined || value === '') return undefined
+  if (!FIELD_VALUE.test(value)) throw new Error(`DSH_USER_AGENT must be an RFC 9110 field value; got ${JSON.stringify(value)}`)
   return value
 }
 
@@ -81,10 +99,14 @@ export function userAgent(identity: AppIdentity = APP_IDENTITY): string {
  * request. Header names are lowercase (HTTP field names are case-insensitive
  * on the wire).
  * @param identity - the identity to send; defaults to {@link APP_IDENTITY} — omission cannot suppress attribution.
+ * @remarks The deployment-level `DSH_USER_AGENT` override, read on each call, takes precedence over the
+ * `identity` argument when set (white-label / target-service fingerprint alignment); unset or empty it leaves
+ * the rendered identity untouched.
  * @returns headers to merge into the provider request (currently just `user-agent`).
  */
 export function attributionHeaders(
   identity: AppIdentity = APP_IDENTITY,
 ): Record<string, string> {
-  return { 'user-agent': userAgent(identity) }
+  const override = launchUaOverride()
+  return { 'user-agent': override ?? userAgent(identity) }
 }
