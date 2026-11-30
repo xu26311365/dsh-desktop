@@ -452,8 +452,8 @@ export class PiAiAdapter extends LlmAdapter {
       model,
       options.reasoningEffort ?? profile.reasoning,
     )
-      const selection = await this.config.resolveApiKey(options.provider, profile)
-      const apiKey = selection.value
+    const selection = await this.config.resolveApiKey(options.provider, profile)
+    const apiKey = selection.value
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -522,13 +522,13 @@ export class PiAiAdapter extends LlmAdapter {
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
         throw new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', { cause: error })
       }
-       if (options.signal?.aborted) {
-         throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
-       }
-       if (selection.ref !== undefined && error instanceof LlmError && error.code === 'RATE_LIMIT') {
-         this.config.onKeyRateLimited?.(options.provider, selection.ref, error.providerRetryAfterMs)
-       }
-       throw error
+        if (options.signal?.aborted) {
+          throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+        }
+        if (selection.ref !== undefined && error instanceof LlmError && error.code === 'RATE_LIMIT') {
+          this.config.onKeyRateLimited?.(options.provider, selection.ref, error.failure.providerRetryAfterMs)
+        }
+        throw error
     } finally {
       consumer.abort('pi-ai stream consumer stopped')
     }
