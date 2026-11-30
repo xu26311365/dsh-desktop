@@ -9,19 +9,20 @@ const MIME: Readonly<Record<string, string>> = {
 }
 const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
 // Cover both the empty document and the official boot page; normal UI keeps its own palette.
-// Copied from the NEXT desktop shell (dsh-desktop-next/src/web-document.ts) so the first paint of the
-// shared loading card is dark before any Host theme injection lands.
+// The first paint of the shared loading card uses the cobalt2 light palette so the card matches
+// the desktop default theme before any Host theme injection lands (structure copied from the
+// NEXT desktop shell, colors swapped to cobalt2).
 const LOADING_STYLE = `<style id="dsh-next-loading-style">
-html:has(#root:empty), html:has([data-dsh-boot]) { color-scheme: dark; background: #000 !important; }
-body:has(#root:empty), body:has([data-dsh-boot]) { background: #000 !important; }
+html:has(#root:empty), html:has([data-dsh-boot]) { color-scheme: light; background: #EAF2FF !important; }
+body:has(#root:empty), body:has([data-dsh-boot]) { background: #EAF2FF !important; }
 [data-dsh-boot] {
-  background: #000 !important;
-  --dsw-alias-bg-base: #000;
-  --dsw-alias-label-primary: #f9fafb;
-  --dsw-alias-label-secondary: #cfd3d6;
-  --dsw-alias-label-tertiary: #adb2b8;
-  --dsw-alias-border-l2: rgb(255 255 255 / 12%);
-  --dsw-alias-brand-primary: #f9fafb;
+  background: #EAF2FF !important;
+  --dsw-alias-bg-base: #EAF2FF;
+  --dsw-alias-label-primary: #193549;
+  --dsw-alias-label-secondary: #586E80;
+  --dsw-alias-label-tertiary: #6D8192;
+  --dsw-alias-border-l2: rgb(25 53 73 / 12%);
+  --dsw-alias-brand-primary: #0054A6;
 }
 </style>`
 
