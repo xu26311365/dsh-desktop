@@ -216,6 +216,7 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
     for (let i = 0; i < fallbackKeys.length; i++) {
       const ref = deriveKeyRef(route, i + 1)
       const value = fallbackKeys[i]
+      if (value === undefined) continue
       const stored = await operations.storeCredential(ref, value)
       if (stored !== undefined) return stored
     }
