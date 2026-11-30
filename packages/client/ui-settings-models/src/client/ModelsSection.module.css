@@ -313,6 +313,69 @@
   gap: 6px;
 }
 
+.fallbackKeys {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.fallbackKeys:empty {
+  display: none;
+}
+
+.fallbackKeys {
+  border: 1.5px dashed var(--dsw-alias-brand-primary);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, transparent);
+}
+
+.fallbackKeys > .fieldLabel {
+  font-weight: 700;
+  color: var(--dsw-alias-brand-primary);
+}
+
+.fallbackKeyRow {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.fallbackKeyRemove {
+  width: 28px;
+  height: 34px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.fallbackKeyRemove:hover {
+  color: var(--dsw-alias-label-primary);
+  border-color: var(--dsw-alias-border-l3);
+}
+
+.fallbackKeyAdd {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 1px dashed var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.fallbackKeyAdd:hover {
+  border-color: var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-primary);
+}
+
 .fieldLabel {
   display: inline-flex;
   align-items: center;

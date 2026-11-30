@@ -1305,6 +1305,7 @@ describe('hand-declared providers', () => {
     expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY', 'gw-key')
   })
 
+
   it('scopes each card to fields a provider can actually own', async () => {
     // Reasoning effort is a per-MODEL capability and the
     // models under one provider disagree about it, so a provider-scoped
@@ -2356,5 +2357,50 @@ describe('API key field', () => {
     await waitFor(() => { expect(mutate).toHaveBeenCalledOnce() })
     await waitFor(() => { expect(load).toHaveBeenCalledOnce() })
     expect(screen.queryByRole('textbox', { name: en.customRoute })).toBeNull()
+  })
+})
+
+describe('fallback API keys', () => {
+  function mountFallbackCard() {
+    const scripted = scriptedFace({})
+    const onClose = vi.fn()
+    render(
+      <CustomProviderCard
+        taken={['openai']}
+        protocols={PROTOCOLS}
+        reasoningLevels={LEVELS}
+        revision={7}
+        operations={operationsWith(scripted.face)}
+        t={t}
+        readOnly={false}
+        onClose={onClose}
+      />,
+    )
+    return { ...scripted, onClose }
+  }
+
+  it('stores fallback keys under their own derived references', async () => {
+    const { mutate, set, onClose } = mountFallbackCard()
+    fireEvent.change(screen.getByLabelText(en.customRoute), { target: { value: 'acme-gateway' } })
+    fireEvent.change(screen.getByLabelText(en.baseUrl), { target: { value: 'https://gateway.acme.example/v1' } })
+    fireEvent.change(screen.getByLabelText(en.keyInput), { target: { value: 'gw-key' } })
+    // Add two fallback keys through the card's add button. The add button is
+    // always visible in the card; clicking it pushes an empty row.
+    const addButton = screen.getByRole('button', { name: new RegExp(en.fallbackKeyAdd) })
+    fireEvent.click(addButton)
+    fireEvent.click(addButton)
+    const fallbackInputs = screen.getAllByLabelText(en.fallbackKeys)
+    fireEvent.change(fallbackInputs[0], { target: { value: 'gw-key-2' } })
+    fireEvent.change(fallbackInputs[1], { target: { value: 'gw-key-3' } })
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'acme-large' } })
+    fireEvent.click(screen.getByText(en.create))
+
+    await waitFor(() => { expect(onClose).toHaveBeenCalledWith(true) })
+    expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY', 'gw-key')
+    expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_1', 'gw-key-2')
+    expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_2', 'gw-key-3')
+    const profileOp = mutate.mock.calls[0]?.[1]?.[0] as { value?: Record<string, unknown> } | undefined
+    expect(profileOp?.value).toMatchObject({ fallbackApiKeys: ['ACME_GATEWAY_API_KEY_1', 'ACME_GATEWAY_API_KEY_2'] })
   })
 })
