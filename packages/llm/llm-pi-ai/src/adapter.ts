@@ -508,7 +508,19 @@ export class PiAiAdapter extends LlmAdapter {
             exhausted = true
             return
           }
-          yield result.value
+          const chunk = result.value
+          yield chunk
+          // The settle path for in-band terminal failures: pi-ai reports an
+          // upstream rate limit as a terminal stream event, which the
+          // translation turns into a RATE_LIMIT finish chunk. Cooling the
+          // selected key here (synchronously, before the consumer's next
+          // pull) lets the next request's rotation skip it.
+          if (chunk.type === 'finish'
+            && chunk.reason.kind === 'error'
+            && chunk.reason.failure.code === 'RATE_LIMIT'
+            && selection.ref !== undefined) {
+            this.config.onKeyRateLimited?.(options.provider, selection.ref, chunk.reason.failure.providerRetryAfterMs)
+          }
         }
       } finally {
         if (!exhausted) {
@@ -526,6 +538,11 @@ export class PiAiAdapter extends LlmAdapter {
         if (options.signal?.aborted) {
           throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
         }
+        // pi-ai delivers an upstream rate limit in-band as a terminal stream
+        // error event, which the stream translation maps to a RATE_LIMIT
+        // finish chunk rather than a thrown LlmError; the settle path above
+        // observes that chunk and cools the selected reference. The thrown
+        // path covers adapter-level rejections that escape pi-ai.
         if (selection.ref !== undefined && error instanceof LlmError && error.code === 'RATE_LIMIT') {
           this.config.onKeyRateLimited?.(options.provider, selection.ref, error.failure.providerRetryAfterMs)
         }
