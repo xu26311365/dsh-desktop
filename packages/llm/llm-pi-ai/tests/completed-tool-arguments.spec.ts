@@ -70,7 +70,7 @@ function registerAdapter(ctx: Context, api: Api, baseURL: string): void {
       api, baseURL, models: [{ id: 'm' }], transport: 'sse',
       retryPolicy: { mode: 'normal', backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
     } }),
-    resolveApiKey: () => Promise.resolve('fixture-key'),
+    resolveApiKey: () => Promise.resolve({ hit: true, value: 'fixture-key' }),
     auth: memoryAuth(),
   })))
 }
