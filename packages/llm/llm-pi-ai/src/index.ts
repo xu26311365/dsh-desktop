@@ -254,37 +254,65 @@ export function apply(ctx: Context, config: Config): void {
   const resolveApiKey = async (
     provider: string,
     profile: ResolvedPiAiProviderProfile,
-  ): Promise<string | undefined> => {
-    const ref = profile.apiKeyEnv
+  ): Promise<KeySelection> => {
+    const fallback = profile.fallbackApiKeys ?? []
+    const refs = profile.apiKeyEnv === undefined
+      ? [...fallback]
+      : [profile.apiKeyEnv, ...fallback]
     // Only a profile that names no credential at all defers to pi-ai's
     // provider-native discovery. Once one is named, a miss must fail loud:
     // handing pi-ai `undefined` would let it pick up an unrelated ambient key
     // (OPENAI_API_KEY and friends), billing another tenant for a request the
     // deployment meant to authenticate differently.
-    if (ref === undefined) return undefined
+    if (refs.length === 0) return { hit: false }
     const credentials = ctx.get('credentials')
-    const hit = credentials !== undefined
-      ? (await credentials.resolve(ref))?.value
-      // Without the seam the environment is the whole credential plane.
-      : launchEnvironmentOf(ctx).get(ref)?.value
-    if (hit !== undefined && hit.length > 0) {
+    const now = Date.now()
+    // The rotation pointer starts wherever the previous request's cooldown
+    // advanced it, so successive requests walk the sequence forward and a
+    // cooled reference is skipped.
+    const state = keyStates.get(provider)
+    const cooling = (ref: string): boolean => {
+      const until = state?.cooled.get(ref)
+      return until !== undefined && until > now
+    }
+    const order = [
+      ...refs.slice((state?.pointer ?? 0) % refs.length),
+      ...refs.slice(0, (state?.pointer ?? 0) % refs.length),
+    ]
+    // A first pass skips only the cooled references; when the whole sequence
+    // cools down, fall back to the strict order so a request still goes out
+    // under the shortest remaining cooldown rather than failing.
+    const candidates = order.filter(ref => !cooling(ref))
+    const tried = candidates.length > 0 ? candidates : order
+    for (const ref of tried) {
+      const resolved = credentials !== undefined
+        ? (await credentials.resolve(ref))?.value
+        // Without the seam the environment is the whole credential plane.
+        : launchEnvironmentOf(ctx).get(ref)?.value
+      if (resolved === undefined || resolved.length === 0) continue
       // A stored key picks up surrounding whitespace, which is trimmed. Any other defect fails here, where the
       // reference to fix can be named, instead of inside `fetch`.
-      const checked = normalizeApiKey(hit)
-      if (checked.ok) return checked.value
-      // The key never enters the text. The Models page is named as its usual writer; a hand-edited `.env` or a shell
-      // export can supply the same value.
-      const defect: Record<ApiKeyRejection, string> = {
-        empty: `is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`,
-        illegalCharacters: 'contains characters no HTTP header can carry;'
-          + ` set ${ref} to the raw key alone (the web Models page writes it)`,
+      const checked = normalizeApiKey(resolved)
+      if (!checked.ok) {
+        // The key never enters the text. The Models page is named as its usual writer; a hand-edited `.env` or a shell
+        // export can supply the same value.
+        const defect: Record<ApiKeyRejection, string> = {
+          empty: `is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`,
+          illegalCharacters: 'contains characters no HTTP header can carry;'
+            + ` set ${ref} to the raw key alone (the web Models page writes it)`,
+        }
+        throw new LlmError(`llm-pi-ai: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE)
       }
-      throw new LlmError(`llm-pi-ai: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE)
+      return { hit: true, ref, value: checked.value }
     }
+    // A miss with at least one reference fails loud: no ambient fallback,
+    // and the references are named so the fix is where to store them.
+    const joined = refs.join(' or ')
     throw new LlmError(
-      `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${ref}, which is not`
-      + ` set — store ${ref} through the credentials service (the web Models page writes it) or export it,`
-      + ' and remove apiKeyEnv only if this provider should authenticate from pi-ai\'s own environment discovery',
+      `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${joined}, none of`
+      + ` which is set — store one of them through the credentials service (the web Models page writes it) or`
+      + ' export it, and remove apiKeyEnv and fallbackApiKeys only if this provider should authenticate from'
+      + ' pi-ai\'s own environment discovery',
       'MISSING_CREDENTIAL',
     )
   }
@@ -309,6 +337,9 @@ export function apply(ctx: Context, config: Config): void {
         `llm-pi-ai: unusable replay state on assistant history for route "${provider}/${model}";`
         + ` sending that message as provider-neutral content (${reason})`,
       )
+    },
+    onKeyRateLimited: (provider, ref, retryAfterMs) => {
+      coolProviderKey(provider, ref, Date.now() + (retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS))
     },
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
@@ -351,7 +382,7 @@ export function apply(ctx: Context, config: Config): void {
     if (profile === undefined) return undefined
     return {
       headers: profile.headers,
-      resolveApiKey: () => resolveApiKey(provider, profile),
+      resolveApiKey: async () => (await resolveApiKey(provider, profile)).value,
     }
   }
   // Interrogating an endpoint is a configuration-time action over a draft, so
@@ -419,4 +450,38 @@ export function apply(ctx: Context, config: Config): void {
       throw error
     }
   })
+}
+/** Default cooling window for one credential after it is rate-limited, before the provider's own hint. */
+const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000
+
+/** The fallback key rotation and cooling state of one provider route, kept process-wide. */
+const keyStates = new Map<string, { pointer: number, cooled: Map<string, number> }>()
+
+/** Per-request outcome of a key resolution: which reference carried the value. */
+export interface KeySelection {
+  /** True when a reference's stored value was found and used; false when the reference is absent. */
+  hit: boolean
+  /** The reference whose value the request carries; undefined only when every reference is absent. */
+  ref?: string
+  /** The resolved credential value; undefined when no reference stored a value. */
+  value?: string
+}
+
+/**
+ * Mark one credential reference of a route as rate-limited: until `until`,
+ * key selection skips it and the rotation pointer advances so the next
+ * request lands on a different key. The retry owner (`dsh-llm-retry`) waits
+ * out the backoff; when it resumes, the cooled reference is simply skipped.
+ * Exposed for tests of the cooldown bookkeeping.
+ */
+export function coolProviderKey(provider: string, ref: string, until: number): void {
+  let state = keyStates.get(provider)
+  if (state === undefined) { state = { pointer: 0, cooled: new Map() }; keyStates.set(provider, state) }
+  state.cooled.set(ref, until)
+  state.pointer += 1
+}
+
+/** The cooldown of one reference, when it is still cooling; undefined otherwise. */
+export function providerKeyCooldownUntil(provider: string, ref: string): number | undefined {
+  return keyStates.get(provider)?.cooled.get(ref)
 }

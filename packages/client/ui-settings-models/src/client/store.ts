@@ -155,8 +155,9 @@ export interface ModelsSettingsState {
  * @param provider - provider route id (e.g. `anthropic`, `minimax-cn`).
  * @returns the derived reference name (e.g. `MINIMAX_CN_API_KEY`).
  */
-export function deriveKeyRef(provider: string): string {
-  return `${provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`
+export function deriveKeyRef(provider: string, index = 0): string {
+  const suffix = index === 0 ? '' : `_${index}`
+  return `${provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY${suffix}`
 }
 
 /**

@@ -98,7 +98,16 @@ export interface PiAiAdapterOptions {
    * credential at all, because a named reference that misses throws `LlmError`
    * `MISSING_CREDENTIAL` rather than falling back.
    */
-  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<string | undefined>
+  /**
+   * Resolve the credential for one already-resolved profile; called once per
+   * stream call and frozen for that call, and by `listModels`, which offers no
+   * models while it throws `MISSING_CREDENTIAL`. `ref === undefined` defers to
+   * the route's own pi-ai auth, which for an installed catalog route is its
+   * provider-native ambient discovery; the plugin allows that only for a
+   * profile naming no credential at all, because a named reference that misses
+   * throws `LlmError` `MISSING_CREDENTIAL` rather than falling back.
+   */
+  resolveApiKey: (provider: string, profile: ResolvedPiAiProviderProfile) => Promise<KeySelection>
   /**
    * How every collection this adapter builds resolves auth the request-level
    * `apiKey` override does not cover. Required rather than optional: a
@@ -120,6 +129,16 @@ export interface PiAiAdapterOptions {
    * @returns headers to pass to pi-ai after applying Harness attribution.
    */
   prepareHeaders?: (request: PiAiRequestHeaderContext, headers: Headers) => Headers
+  /**
+   * Observe the credential reference a request was authenticated with when it
+   * hit a rate limit. The plugin cools that reference for the provider's
+   * retry hint (or the default) so the next request's rotation skips it; the
+   * retry owner waits out the backoff.
+   * @param provider - the route that hit the limit.
+   * @param ref - the credential reference that carried the failed request.
+   * @param retryAfterMs - the provider's own hint, when the failure carried one.
+   */
+  onKeyRateLimited?: (provider: string, ref: string, retryAfterMs?: number) => void
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -433,7 +452,8 @@ export class PiAiAdapter extends LlmAdapter {
       model,
       options.reasoningEffort ?? profile.reasoning,
     )
-    const apiKey = await this.config.resolveApiKey(options.provider, profile)
+      const selection = await this.config.resolveApiKey(options.provider, profile)
+      const apiKey = selection.value
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -502,10 +522,13 @@ export class PiAiAdapter extends LlmAdapter {
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
         throw new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', { cause: error })
       }
-      if (options.signal?.aborted) {
-        throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
-      }
-      throw error
+       if (options.signal?.aborted) {
+         throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+       }
+       if (selection.ref !== undefined && error instanceof LlmError && error.code === 'RATE_LIMIT') {
+         this.config.onKeyRateLimited?.(options.provider, selection.ref, error.providerRetryAfterMs)
+       }
+       throw error
     } finally {
       consumer.abort('pi-ai stream consumer stopped')
     }
