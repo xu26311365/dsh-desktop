@@ -419,7 +419,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
           : schema.deletePath(current, ['fallbackApiKeys']))
       }
       for (let i = 0; i < nonBlank.length; i++) {
-        const stored = await operations.storeCredential(deriveKeyRef(props.provider, i + 1), nonBlank[i])
+        const stored = await operations.storeCredential(deriveKeyRef(props.provider, i + 1), nonBlank[i]!)
         if (stored !== undefined) return stored
       }
     }
