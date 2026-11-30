@@ -2389,7 +2389,10 @@ describe('fallback API keys', () => {
     const addButton = screen.getByRole('button', { name: new RegExp(en.fallbackKeyAdd) })
     fireEvent.click(addButton)
     fireEvent.click(addButton)
-    const fallbackInputs = screen.getAllByLabelText(en.fallbackKeys)
+    const fallbackInputs = [
+      screen.getByLabelText(en.fallbackKeys + ' 1'),
+      screen.getByLabelText(en.fallbackKeys + ' 2'),
+    ]
     fireEvent.change(fallbackInputs[0], { target: { value: 'gw-key-2' } })
     fireEvent.change(fallbackInputs[1], { target: { value: 'gw-key-3' } })
     fireEvent.click(screen.getByRole('button', { name: en.addModel }))
