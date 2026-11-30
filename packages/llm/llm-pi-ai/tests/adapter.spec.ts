@@ -102,7 +102,7 @@ function adapterOf(
 ): PiAiAdapter {
   return new PiAiAdapter({
     profiles: () => resolveProfiles(providers),
-    resolveApiKey: () => Promise.resolve(apiKey),
+    resolveApiKey: () => Promise.resolve({ hit: apiKey !== undefined, value: apiKey }),
     auth: memoryAuth(),
   })
 }
@@ -140,7 +140,7 @@ describe('PiAiAdapter provider routing', () => {
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['deepseek'], new PiAiAdapter({
       profiles: () => resolveProfiles(providers),
-      resolveApiKey: () => Promise.resolve('test-key'),
+      resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key' }),
       auth: memoryAuth(),
     }))
 
@@ -1285,7 +1285,7 @@ it.each([
   }
   const adapter = new PiAiAdapter({
     profiles: () => resolveProfiles(providers),
-    resolveApiKey: () => Promise.resolve('test-key'), resolveAttachments: () => store, auth: memoryAuth(),
+    resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key' }), resolveAttachments: () => store, auth: memoryAuth(),
   })
   const ref = { ...IMAGE_REF, width: 1146, height: 3657 }
   expect(adapter.imageRequestTarget('anthropic', 'claude-sonnet-4-5', ref)).toEqual(expected)
