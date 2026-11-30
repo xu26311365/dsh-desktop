@@ -230,8 +230,8 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
    */
   const [fallbackKeyDrafts, setFallbackKeyDrafts] = useState<string[]>(() => {
     if (namespace.ns === 'llm-pi-ai') {
-      const refs = Array.isArray(schema.getPath(namespace.value, [...settingsPath, 'fallbackApiKeys']))
-        ? (schema.getPath(namespace.value, [...settingsPath, 'fallbackApiKeys']) as unknown[])
+      const refs = Array.isArray(schema.getPath(namespace.user, [...settingsPath, 'fallbackApiKeys']))
+        ? (schema.getPath(namespace.user, [...settingsPath, 'fallbackApiKeys']) as unknown[])
         : []
       return refs.map(() => '')
     }
