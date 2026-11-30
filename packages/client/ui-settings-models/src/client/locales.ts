@@ -535,6 +535,9 @@ export const ja = {
   'onboardingSave': '保存して続ける',
   'onboardingSaving': '保存中…',
   'keyRequired': '続けるにはAPIキーを入力してください。',
+  'fallbackKeys': 'フォールバックAPIキー',
+  'fallbackKeyAdd': 'フォールバックキーを追加',
+  'fallbackKeyRemove': 'フォールバックキーを削除',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
