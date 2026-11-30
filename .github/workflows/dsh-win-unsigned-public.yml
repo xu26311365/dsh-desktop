@@ -11,12 +11,6 @@ on:
         required: false
         type: string
 
-    inputs:
-      experimental_release:
-        description: 'Optional release tag for the experimental build. Blank keeps artifacts only and never touches a published release.'
-        required: false
-        type: string
-
 permissions:
   contents: write
 
