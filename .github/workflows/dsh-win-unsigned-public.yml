@@ -5,6 +5,17 @@ name: Package Desktop · Windows · x64 · unsigned · public runner
 # windows-2025 runner (MSVC/Python/tar preinstalled) and uploads the installer.
 on:
   workflow_dispatch:
+    inputs:
+      experimental_release:
+        description: 'Optional release tag for the experimental build. Blank keeps artifacts only and never touches a published release.'
+        required: false
+        type: string
+
+    inputs:
+      experimental_release:
+        description: 'Optional release tag for the experimental build. Blank keeps artifacts only and never touches a published release.'
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -90,18 +101,29 @@ jobs:
           retention-days: 14
 
       - name: Publish GitHub Release
-        # Publish one GitHub Release per build day (tag dsh-win-x64-<UTC date>) with the NSIS
-        # installer as its asset, so the binary survives beyond the 14-day artifact retention.
+        # Without experimental_release: publish one GitHub Release per build day (tag
+        # dsh-win-x64-<UTC date>) with the NSIS installer as its asset, so the binary
+        # survives beyond the 14-day artifact retention.
+        # With experimental_release (an existing tag, e.g. dsh-win-x64-20261130-exp1):
+        # overwrite the assets of THAT release only, leaving the daily release untouched.
         # Uses the preinstalled `gh` CLI (reads GH_TOKEN) to create the release AND stream the
         # 300MB+ installer as an asset in one go; a hand-rolled curl under PowerShell is
         # fragile because PowerShell passes "--data-binary @path" as a single native argument.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          EXP_RELEASE: ${{ inputs.experimental_release }}
         run: |
           $exe = Get-ChildItem 'apps\desktop\.desktop-build\targets\win-x64\unsigned-artifacts\dsh-desktop-*.exe' | Select-Object -First 1
           if ($exe -eq $null) { throw 'no unsigned NSIS installer found in the expected directory' }
-          $tag = 'dsh-win-x64-' + [datetime]::UtcNow.ToString('yyyyMMdd')
+          $tag = if ($env:EXP_RELEASE -ne '' -and $env:EXP_RELEASE -ne 'rebuild') {
+            $env:EXP_RELEASE
+          } elseif ($env:EXP_RELEASE -eq 'rebuild') {
+            'dsh-win-x64-' + [datetime]::UtcNow.ToString('yyyyMMdd')
+          } else {
+            'dsh-win-x64-' + [datetime]::UtcNow.ToString('yyyyMMdd')
+          }
+          $isRebuild = ($env:EXP_RELEASE -eq 'rebuild' -or $env:EXP_RELEASE -eq '')
           # The release body is the checked-in RELEASE_NOTES.md template (upstream base,
           # change list, plugin inventory), with the dynamic build lines injected on top.
           # Read as UTF-8 explicitly: a windows-2025 runner's default Get-Content decodes a
@@ -118,13 +140,31 @@ jobs:
           $dynamic += "- Build log: https://github.com/$env:GH_REPO/actions/runs/$env:GITHUB_RUN_ID`n"
           $dynamic += "- Unsigned community build; run SmartScreen/antivirus as usual."
           $bodyText = $dynamic + "`n`n" + $notes
-          # Recreate the day's release if an earlier build already published it, so the asset
-          # always reflects the newest installer of the day (a missing tag just no-ops).
-          gh release delete $tag --yes 2>$null
-          gh release create $tag $exe.FullName `
-            --title "DSH Desktop win-x64 $tag" `
-            --notes $bodyText `
-            --prerelease `
-            --target $env:GITHUB_SHA
-          if ($LASTEXITCODE -ne 0) { throw "gh release create failed (exit $LASTEXITCODE)" }
+          if ($isRebuild) {
+            # Daily or rebuild path: recreate the day's release if an earlier build already
+            # published it, so the asset always reflects the newest installer of the day
+            # (a missing tag just no-ops).
+            gh release delete $tag --yes 2>$null
+            gh release create $tag $exe.FullName `
+              --title "DSH Desktop win-x64 $tag" `
+              --notes $bodyText `
+              --prerelease `
+              --target $env:GITHUB_SHA
+          } else {
+            # Experimental tag path: overwrite the assets of the named release WITHOUT
+            # deleting it (the release record, body, and other assets stay; only the
+            # installer asset is replaced by the new build).
+            gh release view $tag 2>$null
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host "experimental release $tag not found; creating it"
+              gh release create $tag $exe.FullName `
+                --title "DSH Desktop win-x64 $tag" `
+                --notes $bodyText `
+                --prerelease `
+                --target $env:GITHUB_SHA
+            } else {
+              gh release upload $tag $exe.FullName --clobber
+            }
+          }
+          if ($LASTEXITCODE -ne 0) { throw "gh release publish failed for $tag (exit $LASTEXITCODE)" }
           Write-Host "published release $tag with $($exe.Name)"
