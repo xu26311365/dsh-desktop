@@ -221,6 +221,31 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   useEffect(() => { onBusyChange?.(busy || listBusy) }, [busy, listBusy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [customizedOpen, setCustomizedOpen] = useState(false)
+  /**
+   * Fallback credential values, in rotation order, for the pi-ai layout only.
+   * Each is stored under its own derived reference and the profile records the
+   * references, so the engine can cool whichever one a rate limit hits and
+   * walk to the next. A blank slot is not stored; the saved key is never
+   * pre-loaded because it cannot be read back redacted.
+   */
+  const [fallbackKeyDrafts, setFallbackKeyDrafts] = useState<string[]>(() => {
+    if (namespace.ns === 'llm-pi-ai') {
+      const refs = Array.isArray(schema.getPath(namespace.value, [...settingsPath, 'fallbackApiKeys']))
+        ? (schema.getPath(namespace.value, [...settingsPath, 'fallbackApiKeys']) as unknown[])
+        : []
+      return refs.map(() => '')
+    }
+    return []
+  })
+  const setFallbackKeyDraft = (index: number, value: string): void => {
+    setFallbackKeyDrafts(current => current.map((entry, j) => j === index ? value : entry))
+  }
+  const addFallbackKey = (): void => {
+    setFallbackKeyDrafts(current => [...current, ''])
+  }
+  const removeFallbackKey = (index: number): void => {
+    setFallbackKeyDrafts(current => current.filter((_, j) => j !== index))
+  }
   /** Refused saves so far, and whether the last one found the required key missing. */
   const [refused, setRefused] = useState({ attempt: 0, keyMissing: false })
   const card = useInvalidFocus(refused.attempt)
@@ -381,6 +406,23 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       const stored = await operations.storeCredential(keyRef, keyValue)
       if (stored !== undefined) return stored
     }
+    // Fallback keys: sync the profile's references to the non-blank drafts in
+    // rotation order, then store each value under its own derived reference. A
+    // removed slot's value stays in the credential store; only the profile
+    // stops naming it, which is what keeps the engine from rotating to it.
+    if (namespace.ns === 'llm-pi-ai') {
+      const nonBlank = fallbackKeyDrafts.map(v => v.trim()).filter(v => v.length > 0)
+      const nextRefs = nonBlank.map((_, i) => deriveKeyRef(props.provider, i + 1))
+      if (JSON.stringify(nextRefs) !== JSON.stringify(schema.getPath(draft, ['fallbackApiKeys']) ?? [])) {
+        setDraft(current => nextRefs.length > 0
+          ? schema.setPath(current, ['fallbackApiKeys'], nextRefs)
+          : schema.deletePath(current, ['fallbackApiKeys']))
+      }
+      for (let i = 0; i < nonBlank.length; i++) {
+        const stored = await operations.storeCredential(deriveKeyRef(props.provider, i + 1), nonBlank[i])
+        if (stored !== undefined) return stored
+      }
+    }
     setKeyDraft('')
     return undefined
   }
@@ -530,6 +572,38 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {shownKeyFailure === undefined
               ? null
               : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
+            {namespace.ns === 'llm-pi-ai' ? (
+              <div className={styles['fallbackKeys']}>
+                <span className={styles['fieldLabel']}>{t('fallbackKeys')}</span>
+                {fallbackKeyDrafts.map((value, i) => (
+                  <div key={i} className={styles['fallbackKeyRow']}>
+                    <span className={styles['fieldLabel']}>{t('fallbackKeys')} {i + 1}</span>
+                    <ApiKeyInput
+                      t={t}
+                      value={value}
+                      placeholder={t('keyPlaceholder')}
+                      aria-label={`${t('fallbackKeys')} ${i + 1}`}
+                      invalid={value.length > 0 && apiKeyFailure(value) !== undefined}
+                      disabled={disabled}
+                      onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
+                    />
+                    <button
+                      type="button"
+                      className={styles['fallbackKeyRemove']}
+                      aria-label={t('fallbackKeyRemove')}
+                      disabled={disabled}
+                      onClick={() => { removeFallbackKey(i) }}
+                    >×</button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className={styles['fallbackKeyAdd']}
+                  disabled={disabled}
+                  onClick={() => { addFallbackKey() }}
+                >+ {t('fallbackKeyAdd')}</button>
+              </div>
+            ) : null}
           </div>}
         {props.credentialOnly === true
           ? null
