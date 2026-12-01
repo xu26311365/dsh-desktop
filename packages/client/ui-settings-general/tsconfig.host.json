@@ -12,7 +12,6 @@
   "references": [
     { "path": "../../../vendor/cordis" },
     { "path": "../../../vendor/schemastery" },
-    { "path": "../../settings/settings" },
-    { "path": "../../../vendor/loader" }
+    { "path": "../../settings/settings" }
   ]
 }

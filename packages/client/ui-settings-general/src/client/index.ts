@@ -46,7 +46,6 @@ import { SettingsSectionView } from './SettingsSectionView.tsx'
 import { GeneralGroup, DisplayGroup, InteractionGroup, NotificationsGroup, DataGroup, UpdatesGroup } from './GeneralGroup.tsx'
 import { CurrentVersionRow, type CurrentVersionRowInjected } from './CurrentVersionRow.tsx'
 import { DeveloperToolsRow, type DeveloperToolsRowInjected } from './DeveloperToolsRow.tsx'
-import { UserAgentRow, type UserAgentRowInjected, type UserAgentFormValue } from './UserAgentRow.tsx'
 import { SettingsDocumentAction } from './SettingsDocumentAction.tsx'
 import type { SettingsDocumentActionInjected } from './SettingsDocumentAction.tsx'
 import { SettingsDocumentStore } from './settings-document-store.ts'
@@ -102,24 +101,6 @@ export function apply(ctx: ClientContext): void {
       },
     }),
   }, DeveloperToolsRow))
-  // The user-agent override reads its persisted value and writes it back through the settings transport.
-  const userAgentForm = ctx.configForms.get<UserAgentFormValue>('ui-settings-general')
-  const userAgentStore = createSnapshotStore<string>(userAgentForm.getSnapshot().value?.userAgentOverride ?? '')
-  ctx.effect(() => userAgentForm.subscribe(() => {
-    userAgentStore.set(userAgentForm.getSnapshot().value?.userAgentOverride ?? '')
-  }), 'ui-settings-general: user-agent value')
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item',
-    id: 'user-agent',
-    order: 12,
-    locale: NS,
-    inject: (): UserAgentRowInjected => ({
-      hooks: { userAgent: userAgentStore },
-      setUserAgent: async (value) => {
-        await userAgentForm.set('userAgentOverride', value)
-      },
-    }),
-  }, UserAgentRow))
   // Version information follows the core preferences; Desktop binds hidden 5-click channel unlock.
   const inactiveChannel = createSnapshotStore<DesktopChannelSnapshot>({ failed: false })
   let channel: DesktopChannelSource | undefined

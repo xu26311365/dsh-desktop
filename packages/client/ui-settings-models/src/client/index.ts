@@ -28,12 +28,14 @@ import { WelcomeNoticeStore } from './welcome-store.ts'
 import { ModelsSettingsStore } from './store.ts'
 import { createModelsOperations } from './operations.ts'
 import { createSettingsSchemaOperations } from './schema-operations.ts'
+import { RequestIdentity, type RequestIdentityInjected, type UserAgentFormValue } from './RequestIdentity.tsx'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelsKey } from './locales.ts'
 import { WELCOME_NOTICE_SETTINGS_NAMESPACE } from '../onboarding-copy.ts'
 import type { ModelsConfig } from '../types.ts'
 
 export type { ModelsSectionInjected, ModelsSectionProps } from './ModelsSection.tsx'
-export type { ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps } from './slot-contract.ts'
+export type { ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps, RequestIdentityOwnerProps } from './slot-contract.ts'
 export type { ModelsKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -120,6 +122,24 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     t,
   })
 
+  // The Request Identity block reads its persisted value and writes it back through the settings transport.
+  const userAgentForm = ctx.configForms.get<UserAgentFormValue>('ui-settings-models')
+  const userAgentStore = createSnapshotStore<string>(userAgentForm.getSnapshot().value?.userAgentOverride ?? '')
+  ctx.effect(() => userAgentForm.subscribe(() => {
+    userAgentStore.set(userAgentForm.getSnapshot().value?.userAgentOverride ?? '')
+  }), 'ui-settings-models: user-agent value')
+  const requestIdentityInjected = (): RequestIdentityInjected => ({
+    hooks: { userAgent: userAgentStore },
+    setUserAgent: async (value) => {
+      await userAgentForm.set('userAgentOverride', value)
+    },
+  })
+  ctx.slots.inject('settings.models.request-identity', () => ctx.slots.register({
+    name: 'settings.models.request-identity',
+    locale: NS,
+    inject: requestIdentityInjected,
+  }, RequestIdentity))
+
   // Pushed invalidations converge every open surface without polling. The
   // configForms injection makes ui-settings activate first, and remote
   // dispatch preserves listener order; its listener therefore starts the
@@ -149,6 +169,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     children: {
       'settings.models.provider-card': { kind: 'keyed', scope: 'root' },
       'settings.models.footer': { kind: 'list', scope: 'root' },
+      'settings.models.request-identity': { kind: 'single', scope: 'root' },
     },
   }, ModelsSection))
   if (!nativeShell) ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
