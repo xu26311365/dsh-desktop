@@ -325,27 +325,21 @@
   display: none;
 }
 
-.fallbackKeys {
-  border: 1.5px dashed var(--dsw-alias-brand-primary);
-  border-radius: 10px;
-  padding: 10px 12px;
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 5%, transparent);
-}
-
-.fallbackKeys > .fieldLabel {
-  font-weight: 700;
-  color: var(--dsw-alias-brand-primary);
-}
-
 .fallbackKeyRow {
   display: flex;
   gap: 8px;
   align-items: flex-start;
 }
 
+.fallbackKeyRow .keyInput,
+.fallbackKeyRow .keyDisplay {
+  flex: 1;
+  min-width: 0;
+}
+
 .fallbackKeyRemove {
   width: 28px;
-  height: 34px;
+  height: 32px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 6px;
   background: transparent;
@@ -362,9 +356,8 @@
 
 .fallbackKeyAdd {
   align-self: flex-start;
-  padding: 4px 10px;
-  border: 1px dashed var(--dsw-alias-border-l2);
-  border-radius: 6px;
+  padding: 4px 0;
+  border: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
@@ -372,7 +365,6 @@
 }
 
 .fallbackKeyAdd:hover {
-  border-color: var(--dsw-alias-border-l3);
   color: var(--dsw-alias-label-primary);
 }
 
