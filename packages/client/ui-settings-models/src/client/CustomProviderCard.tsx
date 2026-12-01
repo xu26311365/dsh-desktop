@@ -330,10 +330,8 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
             reference so the engine can cool the one that hit the limit and
             walk to the next on the retry. */}
         <div className={styles['fallbackKeys']}>
-          <span className={styles['fieldLabel']}>{t('fallbackKeys')}</span>
           {fallbackKeys.map((value, i) => (
             <div key={i} className={styles['fallbackKeyRow']}>
-              <span className={styles['fieldLabel']}>{t('fallbackKeys')} {i + 1}</span>
               <ApiKeyInput
                 t={t}
                 value={value}
