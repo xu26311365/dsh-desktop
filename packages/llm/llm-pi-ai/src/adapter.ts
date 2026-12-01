@@ -140,6 +140,29 @@ export interface PiAiAdapterOptions {
    * @param retryAfterMs - the provider's own hint, when the failure carried one.
    */
   onKeyRateLimited?: (provider: string, ref: string, retryAfterMs?: number) => void
+  /**
+   * Observe the credential reference a request was authenticated with when
+   * it failed on an auth error (401/403). The plugin excludes that reference
+   * for the rest of the process so rotation never re-tries a dead credential.
+   * @param provider - the route that was rejected.
+   * @param ref - the credential reference that carried the rejected request.
+   */
+  onKeyAuthFailed?: (provider: string, ref: string) => void
+  /**
+   * Observe a server-side failure (5xx) on a route: the plugin trips the
+   * endpoint fuse so the next request waits out the route's cooldown rather
+   * than rotating keys against a down endpoint.
+   * @param provider - the route whose server failed.
+   */
+  onServerFailure?: (provider: string) => void
+  /**
+   * Observe a successful request on a credential reference: the plugin clears
+   * that reference's cooldown, resets its consecutive-429 counter, and moves
+   * its last-use epoch so the fair rotation walks to a different key next.
+   * @param provider - the route the request succeeded on.
+   * @param ref - the credential reference that carried the successful request.
+   */
+  onKeySucceeded?: (provider: string, ref: string) => void
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -521,6 +544,25 @@ export class PiAiAdapter extends LlmAdapter {
             && selection.ref !== undefined) {
             this.config.onKeyRateLimited?.(options.provider, selection.ref, chunk.reason.failure.providerRetryAfterMs)
           }
+          if (chunk.type === 'finish'
+            && chunk.reason.kind === 'error'
+            && selection.ref !== undefined
+            && (chunk.reason.failure.code === 'AUTH'
+              || chunk.reason.failure.code === 'INVALID_CREDENTIAL')) {
+            this.config.onKeyAuthFailed?.(options.provider, selection.ref)
+          }
+          if (chunk.type === 'finish'
+            && chunk.reason.kind === 'error'
+            && (chunk.reason.failure.code === 'SERVER'
+              || chunk.reason.failure.code === 'TIMEOUT'
+              || chunk.reason.failure.code === 'TRANSPORT')) {
+            this.config.onServerFailure?.(options.provider)
+          }
+          if (chunk.type === 'finish' && chunk.reason.kind === 'stop') {
+            if (selection.ref !== undefined) {
+              this.config.onKeySucceeded?.(options.provider, selection.ref)
+            }
+          }
         }
       } finally {
         if (!exhausted) {
@@ -545,6 +587,13 @@ export class PiAiAdapter extends LlmAdapter {
         // path covers adapter-level rejections that escape pi-ai.
         if (selection.ref !== undefined && error instanceof LlmError && error.code === 'RATE_LIMIT') {
           this.config.onKeyRateLimited?.(options.provider, selection.ref, error.failure.providerRetryAfterMs)
+        }
+        if (selection.ref !== undefined && error instanceof LlmError
+          && (error.code === 'AUTH' || error.code === 'INVALID_CREDENTIAL')) {
+          this.config.onKeyAuthFailed?.(options.provider, selection.ref)
+        }
+        if (error instanceof LlmError && error.code === 'SERVER') {
+          this.config.onServerFailure?.(options.provider)
         }
         throw error
     } finally {
