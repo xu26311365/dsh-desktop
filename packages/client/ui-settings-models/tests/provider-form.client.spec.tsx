@@ -106,6 +106,8 @@ function scriptedFace(options: {
   baseProviders?: Record<string, JsonValue>
   /** Routes the adapter reports as hand-declared; the rest come back as shipped. */
   declaredRoutes?: readonly string[]
+  /** Per-reference `credentials.describe` answers; the default reports every reference unconfigured. */
+  credentials?: Record<string, { configured: boolean; writable?: boolean; source?: string; masked?: string }>
   discover?: ReturnType<typeof vi.fn>
   mutate?: ReturnType<typeof vi.fn>
   set?: ReturnType<typeof vi.fn>
@@ -117,6 +119,7 @@ function scriptedFace(options: {
   const discover = options.discover ?? vi.fn(() => Promise.resolve(ok([])))
   const mutate = options.mutate ?? vi.fn(() => Promise.resolve(remoteOk(namespace)))
   const set = options.set ?? vi.fn(() => Promise.resolve(remoteOk(undefined)))
+  const unset = vi.fn(() => Promise.resolve(remoteOk(undefined)))
   const face = {
     llm: {
       listProviders: vi.fn(() => Promise.resolve(ok(
@@ -139,13 +142,14 @@ function scriptedFace(options: {
     },
     credentials: {
       describe: vi.fn((refs: string[]) => Promise.resolve(remoteOk(
-        Object.fromEntries(refs.map(ref => [ref, { configured: false, writable: true }])),
+        Object.fromEntries(refs.map(ref =>
+          [ref, options.credentials?.[ref] ?? { configured: false, writable: true }])),
       ))),
       set,
-      unset: vi.fn(),
+      unset,
     },
   }
-  return { face, discover, mutate, set, namespace }
+  return { face, discover, mutate, set, unset, namespace }
 }
 
 type PageContext = ConstructorParameters<typeof ModelsSettingsStore>[0]
@@ -2405,5 +2409,71 @@ describe('fallback API keys', () => {
     expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_2', 'gw-key-3')
     const profileOp = mutate.mock.calls[0]?.[1]?.[0] as { value?: Record<string, unknown> } | undefined
     expect(profileOp?.value).toMatchObject({ fallbackApiKeys: ['ACME_GATEWAY_API_KEY_1', 'ACME_GATEWAY_API_KEY_2'] })
+  })
+})
+
+describe('stored fallback keys', () => {
+  /** A re-opened card whose rotation chain is already stored on the user layer. */
+  async function mountStoredFallbacks() {
+    return mountSection({
+      providers: {
+        'acme-gateway': {
+          apiKeyEnv: 'ACME_GATEWAY_API_KEY',
+          fallbackApiKeys: ['ACME_GATEWAY_API_KEY_1', 'ACME_GATEWAY_API_KEY_2'],
+        },
+      },
+      declaredRoutes: ['acme-gateway'],
+      credentials: {
+        'ACME_GATEWAY_API_KEY_1': { configured: true, writable: true, masked: 'sk-a…1' },
+        'ACME_GATEWAY_API_KEY_2': { configured: true, writable: true, masked: 'sk-b…2' },
+      },
+    })
+  }
+
+  it('shows stored keys as masked previews instead of blank inputs', async () => {
+    await mountStoredFallbacks()
+    openRow('acme-gateway')
+
+    expect(screen.getByText('sk-a…1')).toBeDefined()
+    expect(screen.getByText('sk-b…2')).toBeDefined()
+    // Each read-only row keeps the replace and clear affordances; the removable
+    // × only guards fresh rows, of which there are none here.
+    expect(screen.getAllByRole('button', { name: en.keyReplace })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: en.keyClear })).toHaveLength(2)
+    expect(screen.queryByRole('button', { name: en.fallbackKeyRemove })).toBeNull()
+  })
+
+  it('keeps the stored rotation when a re-opened card is applied unchanged', async () => {
+    const { mutate, set, unset } = await mountStoredFallbacks()
+    openRow('acme-gateway')
+    fireEvent.click(screen.getByText(en.apply))
+
+    await screen.findByRole('status')
+    // Nothing moved: the profile still names both references and no record is rewritten.
+    expect(mutate).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
+    expect(unset).not.toHaveBeenCalled()
+  })
+
+  it('drops a cleared key from the profile and the credential store', async () => {
+    const { mutate, unset } = await mountStoredFallbacks()
+    openRow('acme-gateway')
+    fireEvent.click(screen.getAllByRole('button', { name: en.keyClear })[0]!)
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(unset).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_1') })
+    expect(firstMutate(mutate).ops)
+      .toEqual([{ op: 'set', path: ['providers', 'acme-gateway', 'fallbackApiKeys'], value: ['ACME_GATEWAY_API_KEY_2'] }])
+  })
+
+  it('re-stores a replacement under the slot’s own reference', async () => {
+    const { set, unset } = await mountStoredFallbacks()
+    openRow('acme-gateway')
+    fireEvent.click(screen.getAllByRole('button', { name: en.keyReplace })[0]!)
+    fireEvent.change(screen.getByLabelText(en.fallbackKeys + ' 1'), { target: { value: 'sk-new' } })
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(set).toHaveBeenCalledWith('ACME_GATEWAY_API_KEY_1', 'sk-new') })
+    expect(unset).not.toHaveBeenCalled()
   })
 })
