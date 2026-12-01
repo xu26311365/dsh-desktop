@@ -331,6 +331,12 @@
   align-items: flex-start;
 }
 
+.fallbackKeyRow_dropTarget {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
 .fallbackKeyRow .keyInput,
 .fallbackKeyRow .keyDisplay {
   flex: 1;

@@ -271,6 +271,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const removeFallbackKey = (index: number): void => {
     setFallbackKeyDrafts(current => current.filter((_, j) => j !== index))
   }
+  /** Drag the handle to reorder the fallback slots; the save below persists the new order. */
+  const [dragOverIndex, setDragOverIndex] = useState<number | undefined>(undefined)
+  const reorderFallbackKey = (from: number, to: number): void => {
+    if (from === to || from < 0 || to < 0) return
+    setFallbackKeyDrafts(current => {
+      const next = [...current]
+      const moved = next.splice(from, 1)[0]
+      if (moved === undefined) return current
+      next.splice(to, 0, moved)
+      return next
+    })
+  }
   /** Refused saves so far, and whether the last one found the required key missing. */
   const [refused, setRefused] = useState({ attempt: 0, keyMissing: false })
   const card = useInvalidFocus(refused.attempt)
@@ -654,9 +666,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                     ></span>
                   )
                   return (
-                    <div key={i} className={styles['fallbackKeyRow']}>
-                      <span className={styles['fallbackKeyDrag']} aria-hidden="true" title={t('fallbackKeyDrag')}>⋮⋮</span>
-                      {badge}
+                    <div
+                      key={i}
+                      className={dragOverIndex === i ? `${styles['fallbackKeyRow']} ${styles['fallbackKeyRow_dropTarget']}` : styles['fallbackKeyRow']}
+                      onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dragOverIndex !== i) setDragOverIndex(i) }}
+                      onDragLeave={() => { if (dragOverIndex === i) setDragOverIndex(undefined) }}
+                      onDrop={(event) => {
+                        event.preventDefault()
+                        const from = Number(event.dataTransfer.getData('text/plain'))
+                        reorderFallbackKey(from, i)
+                        setDragOverIndex(undefined)
+                      }}
+                    >
                       <ApiKeyInput
                         t={t}
                         value={slot.value}
@@ -667,6 +688,17 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                         disabled={disabled}
                         onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
                       />
+                      {badge}
+                      <span
+                        className={styles['fallbackKeyDrag']}
+                        aria-hidden="true"
+                        title={t('fallbackKeyDrag')}
+                        draggable={!disabled}
+                        onDragStart={(event) => {
+                          event.dataTransfer.effectAllowed = 'move'
+                          event.dataTransfer.setData('text/plain', String(i))
+                        }}
+                      >⋮⋮</span>
                       {saved === undefined ? (
                         <button
                           type="button"
