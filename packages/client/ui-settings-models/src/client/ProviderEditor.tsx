@@ -413,10 +413,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     if (namespace.ns === 'llm-pi-ai') {
       const nonBlank = fallbackKeyDrafts.map(v => v.trim()).filter(v => v.length > 0)
       const nextRefs = nonBlank.map((_, i) => deriveKeyRef(props.provider, i + 1))
-      if (JSON.stringify(nextRefs) !== JSON.stringify(schema.getPath(draft, ['fallbackApiKeys']) ?? [])) {
-        setDraft(current => nextRefs.length > 0
-          ? schema.setPath(current, ['fallbackApiKeys'], nextRefs)
-          : schema.deletePath(current, ['fallbackApiKeys']))
+      const currentRefs = (schema.getPath(draft, ['fallbackApiKeys']) ?? []) as readonly string[]
+      const refsChanged = JSON.stringify(nextRefs) !== JSON.stringify(currentRefs)
+      if (refsChanged) {
+        // The draft-only path (ops empty) skips writeSettings, so persist the
+        // refs array directly — without this the engine's rotation chain stays
+        // empty and the stored credentials are never named by the profile.
+        const fbOps: SettingsPathOpView[] = nextRefs.length > 0
+          ? [{ op: 'set', path: [...settingsPath, 'fallbackApiKeys'], value: nextRefs }]
+          : [{ op: 'unset', path: [...settingsPath, 'fallbackApiKeys'] }]
+        const written = await operations.writeSettings(ns, fbOps, expectedRevision)
+        if (written.kind !== 'written') return written.kind === 'conflict' ? t('conflict') : written.message
+        setExpectedRevision(written.view.revision)
       }
       for (let i = 0; i < nonBlank.length; i++) {
         const stored = await operations.storeCredential(deriveKeyRef(props.provider, i + 1), nonBlank[i]!)
