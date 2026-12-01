@@ -619,7 +619,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
             {namespace.ns === 'llm-pi-ai' ? (
               <div className={styles['fallbackKeys']}>
-                <span className={styles['fieldLabel']}>{t('fallbackKeys')}</span>
                 {fallbackKeyDrafts.map((slot, i) => {
                   const savedInfo = slot.ref === undefined ? undefined : props.credentialChecks?.[slot.ref]
                   const saved = slot.ref !== undefined && savedInfo?.configured === true
@@ -630,7 +629,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                     : undefined
                   return (
                     <div key={i} className={styles['fallbackKeyRow']}>
-                      <span className={styles['fieldLabel']}>{t('fallbackKeys')} {i + 1}</span>
                       <ApiKeyInput
                         t={t}
                         value={slot.value}
