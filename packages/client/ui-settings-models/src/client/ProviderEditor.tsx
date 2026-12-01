@@ -135,6 +135,14 @@ function draftAt(
   return structuredClone(subtree) as Record<string, unknown>
 }
 
+/** One fallback credential slot: its draft value and the saved reference it displays. */
+interface FallbackSlot {
+  /** The draft value; a saved key never loads into it, so it starts blank. */
+  value: string
+  /** The reference the slot's saved value lives under; absent for a fresh slot. */
+  ref: string | undefined
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -222,26 +230,28 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [customizedOpen, setCustomizedOpen] = useState(false)
   /**
-   * Fallback credential values, in rotation order, for the pi-ai layout only.
+   * Fallback credential slots, in rotation order, for the pi-ai layout only.
    * Each is stored under its own derived reference and the profile records the
    * references, so the engine can cool whichever one a rate limit hits and
-   * walk to the next. A blank slot is not stored; the saved key is never
-   * pre-loaded because it cannot be read back redacted.
+   * walk to the next. A blank slot is not stored; a saved key is never
+   * pre-loaded because it cannot be read back redacted — its row shows the
+   * masked preview instead and keeps its reference unless the user clears it.
    */
-  const [fallbackKeyDrafts, setFallbackKeyDrafts] = useState<string[]>(() => {
+  const [fallbackKeyDrafts, setFallbackKeyDrafts] = useState<FallbackSlot[]>(() => {
     if (namespace.ns === 'llm-pi-ai') {
       const refs = Array.isArray(schema.getPath(namespace.user, [...settingsPath, 'fallbackApiKeys']))
         ? (schema.getPath(namespace.user, [...settingsPath, 'fallbackApiKeys']) as unknown[])
         : []
-      return refs.map(() => '')
+      return refs.filter((ref): ref is string => typeof ref === 'string')
+        .map(ref => ({ value: '', ref }))
     }
     return []
   })
   const setFallbackKeyDraft = (index: number, value: string): void => {
-    setFallbackKeyDrafts(current => current.map((entry, j) => j === index ? value : entry))
+    setFallbackKeyDrafts(current => current.map((slot, j) => j === index ? { ...slot, value } : slot))
   }
   const addFallbackKey = (): void => {
-    setFallbackKeyDrafts(current => [...current, ''])
+    setFallbackKeyDrafts(current => [...current, { value: '', ref: undefined }])
   }
   const removeFallbackKey = (index: number): void => {
     setFallbackKeyDrafts(current => current.filter((_, j) => j !== index))
@@ -406,14 +416,33 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       const stored = await operations.storeCredential(keyRef, keyValue)
       if (stored !== undefined) return stored
     }
-    // Fallback keys: sync the profile's references to the non-blank drafts in
-    // rotation order, then store each value under its own derived reference. A
-    // removed slot's value stays in the credential store; only the profile
-    // stops naming it, which is what keeps the engine from rotating to it.
+    // Fallback keys: surviving slots keep their own reference in rotation
+    // (display) order — a saved slot keeps its reference even with a blank
+    // draft, so applying a re-opened card without edits leaves the rotation
+    // chain and its stored credentials in place. A typed value re-stores
+    // under the slot's reference; a fresh slot takes the lowest derived
+    // reference nothing claims. A cleared saved slot drops its reference
+    // from the profile and its record from the credential store.
     if (namespace.ns === 'llm-pi-ai') {
-      const nonBlank = fallbackKeyDrafts.map(v => v.trim()).filter(v => v.length > 0)
-      const nextRefs = nonBlank.map((_, i) => deriveKeyRef(props.provider, i + 1))
       const currentRefs = (schema.getPath(draft, ['fallbackApiKeys']) ?? []) as readonly string[]
+      const taken = new Set(currentRefs)
+      const nextRefs: string[] = []
+      const toStore: Array<readonly [string, string]> = []
+      for (const slot of fallbackKeyDrafts) {
+        const value = slot.value.trim()
+        if (slot.ref !== undefined) {
+          nextRefs.push(slot.ref)
+          taken.add(slot.ref)
+          if (value.length > 0) toStore.push([slot.ref, value])
+        } else if (value.length > 0) {
+          let n = 1
+          while (taken.has(deriveKeyRef(props.provider, n))) n += 1
+          const ref = deriveKeyRef(props.provider, n)
+          nextRefs.push(ref)
+          taken.add(ref)
+          toStore.push([ref, value])
+        }
+      }
       const refsChanged = JSON.stringify(nextRefs) !== JSON.stringify(currentRefs)
       if (refsChanged) {
         // The draft-only path (ops empty) skips writeSettings, so persist the
@@ -426,8 +455,16 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         if (written.kind !== 'written') return written.kind === 'conflict' ? t('conflict') : written.message
         setExpectedRevision(written.view.revision)
       }
-      for (let i = 0; i < nonBlank.length; i++) {
-        const stored = await operations.storeCredential(deriveKeyRef(props.provider, i + 1), nonBlank[i]!)
+      // A saved slot the user cleared no longer names its reference: drop the
+      // record with it, so rotation cannot walk to a key the page removed.
+      for (const ref of currentRefs) {
+        if (!nextRefs.includes(ref)) {
+          const removed = await operations.removeCredential(ref)
+          if (removed !== undefined) return removed
+        }
+      }
+      for (const [ref, value] of toStore) {
+        const stored = await operations.storeCredential(ref, value)
         if (stored !== undefined) return stored
       }
     }
@@ -583,27 +620,39 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
             {namespace.ns === 'llm-pi-ai' ? (
               <div className={styles['fallbackKeys']}>
                 <span className={styles['fieldLabel']}>{t('fallbackKeys')}</span>
-                {fallbackKeyDrafts.map((value, i) => (
-                  <div key={i} className={styles['fallbackKeyRow']}>
-                    <span className={styles['fieldLabel']}>{t('fallbackKeys')} {i + 1}</span>
-                    <ApiKeyInput
-                      t={t}
-                      value={value}
-                      placeholder={t('keyPlaceholder')}
-                      aria-label={`${t('fallbackKeys')} ${i + 1}`}
-                      invalid={value.length > 0 && apiKeyFailure(value) !== undefined}
-                      disabled={disabled}
-                      onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
-                    />
-                    <button
-                      type="button"
-                      className={styles['fallbackKeyRemove']}
-                      aria-label={t('fallbackKeyRemove')}
-                      disabled={disabled}
-                      onClick={() => { removeFallbackKey(i) }}
-                    >×</button>
-                  </div>
-                ))}
+                {fallbackKeyDrafts.map((slot, i) => {
+                  const savedInfo = slot.ref === undefined ? undefined : props.credentialChecks?.[slot.ref]
+                  const saved = slot.ref !== undefined && savedInfo?.configured === true
+                    ? {
+                        masked: savedInfo.masked,
+                        ...savedInfo.writable === true ? { clear: () => { removeFallbackKey(i) } } : {},
+                      }
+                    : undefined
+                  return (
+                    <div key={i} className={styles['fallbackKeyRow']}>
+                      <span className={styles['fieldLabel']}>{t('fallbackKeys')} {i + 1}</span>
+                      <ApiKeyInput
+                        t={t}
+                        value={slot.value}
+                        {...saved === undefined ? {} : { saved }}
+                        placeholder={t('keyPlaceholder')}
+                        aria-label={`${t('fallbackKeys')} ${i + 1}`}
+                        invalid={slot.value.length > 0 && apiKeyFailure(slot.value) !== undefined}
+                        disabled={disabled}
+                        onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
+                      />
+                      {saved === undefined ? (
+                        <button
+                          type="button"
+                          className={styles['fallbackKeyRemove']}
+                          aria-label={t('fallbackKeyRemove')}
+                          disabled={disabled}
+                          onClick={() => { removeFallbackKey(i) }}
+                        >×</button>
+                      ) : null}
+                    </div>
+                  )
+                })}
                 <button
                   type="button"
                   className={styles['fallbackKeyAdd']}
