@@ -250,8 +250,10 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const setFallbackKeyDraft = (index: number, value: string): void => {
     setFallbackKeyDrafts(current => current.map((slot, j) => j === index ? { ...slot, value } : slot))
   }
+  const MAX_FALLBACK_KEYS = 5
+
   const addFallbackKey = (): void => {
-    setFallbackKeyDrafts(current => [...current, { value: '', ref: undefined }])
+    setFallbackKeyDrafts(current => current.length >= MAX_FALLBACK_KEYS ? current : [...current, { value: '', ref: undefined }])
   }
   const removeFallbackKey = (index: number): void => {
     setFallbackKeyDrafts(current => current.filter((_, j) => j !== index))
@@ -428,8 +430,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
       const taken = new Set(currentRefs)
       const nextRefs: string[] = []
       const toStore: Array<readonly [string, string]> = []
+      const seenValues = new Set<string>()
       for (const slot of fallbackKeyDrafts) {
         const value = slot.value.trim()
+        if (value.length > 0 && seenValues.has(value)) continue
+        if (value.length > 0) seenValues.add(value)
         if (slot.ref !== undefined) {
           nextRefs.push(slot.ref)
           taken.add(slot.ref)
@@ -654,9 +659,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                 <button
                   type="button"
                   className={styles['fallbackKeyAdd']}
-                  disabled={disabled}
+                  disabled={disabled || fallbackKeyDrafts.length >= MAX_FALLBACK_KEYS}
                   onClick={() => { addFallbackKey() }}
                 >+ {t('fallbackKeyAdd')}</button>
+                {fallbackKeyDrafts.length >= MAX_FALLBACK_KEYS
+                  ? <p className={styles['advancedHint']}>{t('fallbackKeyLimit')}</p>
+                  : null}
               </div>
             ) : null}
           </div>}
