@@ -659,31 +659,6 @@ export function persistCurrentKeyState(): void {
 /** Per-provider endpoint fuse: after a 5xx the whole route cools this long. */
 const endpointFuses = new Map<string, number>()
 
-/**
- * Wait out an endpoint fuse or the shortest reference cooldown, capped so a
- * request still goes out under the shortest remaining window rather than
- * stalling forever.
- */
-async function waitOutFuse(
-  provider: string,
-  refs: readonly string[],
-): Promise<void> {
-  const now = Date.now()
-  const fuseUntil = endpointFuses.get(provider)
-  const minRefUntil = refs.reduce<number | undefined>((acc, ref) => {
-    const until = keyStates.get(provider)?.cooled.get(ref)
-    if (until === undefined) return acc
-    return acc === undefined ? until : Math.min(acc, until)
-  }, undefined)
-  const target = [fuseUntil, minRefUntil].filter((v): v is number => v !== undefined && v > now)
-  if (target.length === 0) return
-  const waitMs = Math.max(0, Math.min(...target) - now)
-  if (waitMs === 0) return
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, waitMs)
-  })
-}
-
 /** Per-request outcome of a key resolution: which reference carried the value. */
 export interface KeySelection {
   /** True when a reference's stored value was found and used; false when the reference is absent. */
