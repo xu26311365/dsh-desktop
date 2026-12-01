@@ -375,15 +375,21 @@
   cursor: grabbing;
 }
 
+.fallbackKeyState {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: center;
+  flex: 0 0 auto;
+}
+
 .fallbackKeyState_active,
 .fallbackKeyState_cooling,
 .fallbackKeyState_excluded {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  align-self: center;
   flex: 0 0 auto;
-  margin-top: 12px;
 }
 .fallbackKeyState_active {
   background: var(--dsw-alias-state-success-primary);
@@ -393,6 +399,13 @@
 }
 .fallbackKeyState_excluded {
   background: var(--dsw-alias-state-error-primary);
+}
+.fallbackKeyCooldown {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .fallbackKeyAdd {

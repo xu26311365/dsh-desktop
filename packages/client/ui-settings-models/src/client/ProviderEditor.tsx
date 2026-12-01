@@ -26,7 +26,7 @@
  * see instead of rebuilding the whole subtree from a partial descriptor.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { CredentialInfo, LlmKeyStateInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -257,13 +257,43 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // profile layer or the route changes; a 401/403 exclusion or a rate-limit
   // cooldown then renders immediately after the page next settles.
   const [keyStates, setKeyStates] = useState<LlmKeyStateInfo[] | undefined>(undefined)
+  /** The wall clock the last getKeyStates was read at, so a cooling remaining can count down live. */
+  const [keyStatesAt, setKeyStatesAt] = useState<number>(0)
+  const loadKeyStates = useCallback(async (): Promise<void> => {
+    const states = await operations.getKeyStates(props.provider)
+    setKeyStates(states)
+    setKeyStatesAt(Date.now())
+  }, [operations, props.provider])
   useEffect(() => {
     let disposed = false
-    void operations.getKeyStates(props.provider).then(states => {
-      if (!disposed) setKeyStates(states)
-    })
+    void loadKeyStates().catch(() => { if (!disposed) { setKeyStates([]); setKeyStatesAt(Date.now()) } })
     return () => { disposed = true }
-  }, [operations, props.provider])
+  }, [loadKeyStates])
+  // A per-second tick while any ref is cooling, so the countdown label decrements. It also
+  // re-reads the states when the earliest cooldown elapses, so a finished key turns green
+  // without the page having to be touched.
+  const [cooldownTick, setCooldownTick] = useState(0)
+  const anyCooling = keyStates?.some(state => state.status === 'cooling') ?? false
+  const coolingRemaining = useMemo(() => {
+    const now = Date.now()
+    let minRemaining = Infinity
+    for (const state of keyStates ?? []) {
+      if (state.status !== 'cooling' || state.cooldownRemainingMs === undefined) continue
+      const remaining = Math.max(0, state.cooldownRemainingMs - (now - keyStatesAt))
+      if (remaining < minRemaining) minRemaining = remaining
+    }
+    return minRemaining
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keyStates, keyStatesAt, cooldownTick])
+  useEffect(() => {
+    if (!anyCooling) return
+    const timer = setInterval(() => setCooldownTick(tick => tick + 1), 1000)
+    return () => clearInterval(timer)
+  }, [anyCooling])
+  useEffect(() => {
+    if (!anyCooling || !Number.isFinite(coolingRemaining)) return
+    if (coolingRemaining <= 0) { void loadKeyStates() }
+  }, [anyCooling, coolingRemaining, loadKeyStates])
 
   const addFallbackKey = (): void => {
     setFallbackKeyDrafts(current => current.length >= MAX_FALLBACK_KEYS ? current : [...current, { value: '', ref: undefined }])
@@ -658,12 +688,23 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                       }
                     : undefined
                   const state = slot.ref === undefined ? undefined : keyStates?.find(s => s.ref === slot.ref)
+                  const cooldownLabel = (() => {
+                    if (state?.status !== 'cooling' || state.cooldownRemainingMs === undefined) return undefined
+                    const remaining = Math.max(0, state.cooldownRemainingMs - (Date.now() - keyStatesAt))
+                    const totalSeconds = Math.ceil(remaining / 1000)
+                    const minutes = Math.floor(totalSeconds / 60)
+                    const seconds = totalSeconds % 60
+                    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+                  })()
                   const badge = state === undefined ? null : (
                     <span
-                      className={styles[`fallbackKeyState_${state.status}`]}
-                      title={t(`fallbackKeyState_${state.status}`)}
-                      aria-label={t(`fallbackKeyState_${state.status}`)}
-                    ></span>
+                      className={styles['fallbackKeyState']}
+                      title={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
+                      aria-label={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
+                    >
+                      <span className={styles[`fallbackKeyState_${state.status}`]} />
+                      {cooldownLabel === undefined ? null : <span className={styles['fallbackKeyCooldown']}>{cooldownLabel}</span>}
+                    </span>
                   )
                   return (
                     <div
