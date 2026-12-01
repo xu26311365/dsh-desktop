@@ -250,7 +250,9 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const setFallbackKeyDraft = (index: number, value: string): void => {
     setFallbackKeyDrafts(current => current.map((slot, j) => j === index ? { ...slot, value } : slot))
   }
-  const MAX_FALLBACK_KEYS = 5
+  // Fallback keys are unbounded — the rotation engine (LRU + cooldown +
+  // 401/403 exclusion) treats each as just another credential ref, so the
+  // editor no longer caps how many a provider can carry.
 
   // Live rotation status of this provider's credential references, for the
   // per-key 🟢/🟡/🔴 badge on the pi-ai fallback rows. Refetched when the
@@ -296,7 +298,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   }, [anyCooling, coolingRemaining, loadKeyStates])
 
   const addFallbackKey = (): void => {
-    setFallbackKeyDrafts(current => current.length >= MAX_FALLBACK_KEYS ? current : [...current, { value: '', ref: undefined }])
+    setFallbackKeyDrafts(current => [...current, { value: '', ref: undefined }])
   }
   const removeFallbackKey = (index: number): void => {
     setFallbackKeyDrafts(current => current.filter((_, j) => j !== index))
@@ -755,12 +757,9 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                 <button
                   type="button"
                   className={styles['fallbackKeyAdd']}
-                  disabled={disabled || fallbackKeyDrafts.length >= MAX_FALLBACK_KEYS}
+                  disabled={disabled}
                   onClick={() => { addFallbackKey() }}
                 >+ {t('fallbackKeyAdd')}</button>
-                {fallbackKeyDrafts.length >= MAX_FALLBACK_KEYS
-                  ? <p className={styles['advancedHint']}>{t('fallbackKeyLimit')}</p>
-                  : null}
               </div>
             ) : null}
           </div>}
