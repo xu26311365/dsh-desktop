@@ -135,6 +135,7 @@ function scriptedFace(options: {
         })),
       ))),
       discoverModels: discover,
+      getKeyStates: () => Promise.resolve([]),
     },
     settings: {
       describe: vi.fn(() => Promise.resolve(remoteOk({ writable: true, namespaces: [namespace] }))),

@@ -28,7 +28,7 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { CredentialInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
+import type { CredentialInfo, LlmKeyStateInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -251,6 +251,19 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     setFallbackKeyDrafts(current => current.map((slot, j) => j === index ? { ...slot, value } : slot))
   }
   const MAX_FALLBACK_KEYS = 5
+
+  // Live rotation status of this provider's credential references, for the
+  // per-key 🟢/🟡/🔴 badge on the pi-ai fallback rows. Refetched when the
+  // profile layer or the route changes; a 401/403 exclusion or a rate-limit
+  // cooldown then renders immediately after the page next settles.
+  const [keyStates, setKeyStates] = useState<LlmKeyStateInfo[] | undefined>(undefined)
+  useEffect(() => {
+    let disposed = false
+    void operations.getKeyStates(props.provider).then(states => {
+      if (!disposed) setKeyStates(states)
+    })
+    return () => { disposed = true }
+  }, [operations, props.provider])
 
   const addFallbackKey = (): void => {
     setFallbackKeyDrafts(current => current.length >= MAX_FALLBACK_KEYS ? current : [...current, { value: '', ref: undefined }])
@@ -632,8 +645,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                         ...savedInfo.writable === true ? { clear: () => { removeFallbackKey(i) } } : {},
                       }
                     : undefined
+                  const state = slot.ref === undefined ? undefined : keyStates?.find(s => s.ref === slot.ref)
+                  const badge = state === undefined ? null : (
+                    <span
+                      className={styles[`fallbackKeyState_${state.status}`]}
+                      title={t(`fallbackKeyState_${state.status}`)}
+                      aria-label={t(`fallbackKeyState_${state.status}`)}
+                    ></span>
+                  )
                   return (
                     <div key={i} className={styles['fallbackKeyRow']}>
+                      <span className={styles['fallbackKeyDrag']} aria-hidden="true" title={t('fallbackKeyDrag')}>⋮⋮</span>
+                      {badge}
                       <ApiKeyInput
                         t={t}
                         value={slot.value}

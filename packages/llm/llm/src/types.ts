@@ -234,6 +234,20 @@ export interface LlmProviderInfo {
   name: string
 }
 
+/** The rotation status of one provider credential reference, for configuration surfaces. */
+export interface LlmKeyStateInfo {
+  /** Credential reference this row describes (the primary env name or a fallback). */
+  ref: string
+  /**
+   * - `active`: usable; the reference has neither cooled nor been rejected.
+   * - `cooling`: rate-limited and waiting out a cooldown.
+   * - `excluded`: rejected for this session (auth failure) and not retried.
+   */
+  status: 'active' | 'cooling' | 'excluded'
+  /** Milliseconds until the cooldown lifts; present only while `cooling`. */
+  cooldownRemainingMs?: number
+}
+
 /** Merge-extensible provider model modality vocabulary. */
 export interface ModelModalityMap {
   text: 'text'

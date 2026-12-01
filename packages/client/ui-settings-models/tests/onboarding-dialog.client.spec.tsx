@@ -114,6 +114,7 @@ function harness(options: {
           }],
       )),
       discoverModels: () => Promise.resolve(remoteOk([])),
+      getKeyStates: () => Promise.resolve([]),
     },
     settings: {
       describe: () => Promise.resolve(remoteOk({

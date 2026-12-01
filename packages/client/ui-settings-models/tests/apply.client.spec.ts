@@ -43,6 +43,7 @@ async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), se
       listProviders: vi.fn(() => Promise.resolve({ ok: true, value: [] })),
       listConfigurableProviders: vi.fn(() => Promise.resolve({ ok: true, value: [] })),
       discoverModels: vi.fn(() => Promise.resolve({ ok: true, value: [] })),
+      getKeyStates: vi.fn(() => Promise.resolve([])),
       ...services,
     },
     settings: mock.remote.settings,

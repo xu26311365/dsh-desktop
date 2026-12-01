@@ -84,7 +84,7 @@ import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
+import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider, LlmKeyStateInfo } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
 import { homedir } from 'node:os'
@@ -443,6 +443,26 @@ export function apply(ctx: Context, config: Config): void {
     registeredFacts = facts
   }
   ensureRegistrationFacts()
+  /** Live key-state readers, keyed by provider; kept in sync with the route set. */
+  const keyStateDisposers = new Map<string, () => void>()
+  const ensureKeyStateProviders = (): void => {
+    for (const [provider, profile] of profiles()) {
+      if (keyStateDisposers.has(provider)) continue
+      const refs = profile.apiKeyEnv === undefined
+        ? [...(profile.fallbackApiKeys ?? [])]
+        : [profile.apiKeyEnv, ...(profile.fallbackApiKeys ?? [])]
+      if (refs.length === 0) continue
+      const dispose = ctx.llm.registerKeyStateProvider(provider, () => keyStatesOf(provider, refs))
+      keyStateDisposers.set(provider, dispose)
+    }
+    for (const [provider, dispose] of keyStateDisposers) {
+      if (!profiles().has(provider)) {
+        dispose()
+        keyStateDisposers.delete(provider)
+      }
+    }
+  }
+  ensureKeyStateProviders()
 
   ctx.on('loader/volatile-update', () => {
     try { ensureRegistrationFacts(); ensureDirectory() }
@@ -747,4 +767,30 @@ export function providerKeyCooldownUntil(provider: string, ref: string): number 
 /** Whether one reference is permanently excluded for this session. */
 export function providerKeyExcluded(provider: string, ref: string): boolean {
   return keyStates.get(provider)?.excluded.get(ref) === true
+}
+
+/**
+ * The live rotation state of one provider's credential references, in the
+ * profile's rotation order, for a configuration surface to render a per-key
+ * 🟢/🟡/🔴 badge. A reference with no cooldown and no exclusion is active;
+ * an excluded one is permanent for the session; a cooled one carries its
+ * remaining window so the surface can count it down.
+ */
+export function keyStatesOf(provider: string, refs: readonly string[]): LlmKeyStateInfo[] {
+  const now = Date.now()
+  const state = keyStates.get(provider)
+  const out: LlmKeyStateInfo[] = []
+  for (const ref of refs) {
+    if (state?.excluded.get(ref) === true) {
+      out.push({ ref, status: 'excluded' })
+      continue
+    }
+    const until = state?.cooled.get(ref)
+    if (until !== undefined && until > now) {
+      out.push({ ref, status: 'cooling', cooldownRemainingMs: until - now })
+      continue
+    }
+    out.push({ ref, status: 'active' })
+  }
+  return out
 }

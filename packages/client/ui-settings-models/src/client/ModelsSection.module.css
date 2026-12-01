@@ -354,6 +354,41 @@
   border-color: var(--dsw-alias-border-l3);
 }
 
+.fallbackKeyDrag {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  letter-spacing: -1px;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.fallbackKeyDrag:active {
+  cursor: grabbing;
+}
+
+.fallbackKeyState_active,
+.fallbackKeyState_cooling,
+.fallbackKeyState_excluded {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  align-self: center;
+  flex: 0 0 auto;
+  margin-top: 12px;
+}
+.fallbackKeyState_active {
+  background: var(--dsw-alias-state-success-primary);
+}
+.fallbackKeyState_cooling {
+  background: var(--dsw-alias-state-warn-primary);
+}
+.fallbackKeyState_excluded {
+  background: var(--dsw-alias-state-error-primary);
+}
+
 .fallbackKeyAdd {
   align-self: flex-start;
   padding: 4px 0;
