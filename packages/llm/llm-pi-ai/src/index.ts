@@ -87,6 +87,9 @@ import { INVALID_CREDENTIAL_CODE, LlmError, resolveImageAttachmentAccess } from 
 import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
+import { homedir } from 'node:os'
+import { readFile, writeFile, mkdir } from 'node:fs/promises'
+import { join as joinPath, dirname } from 'node:path'
 import { PiAiAdapter } from './adapter.ts'
 import { authContextFrom, credentialStoreFrom } from './auth.ts'
 import { catalogProvider, catalogProviderIds } from './catalog.ts'
@@ -205,6 +208,9 @@ function directoryEntries(
 
 /** Register one generic pi-ai adapter for the routes of its dict and of the provider rows. */
 export function apply(ctx: Context, config: Config): void {
+  // Resume the persisted rotation state (cooldowns, exclusions, fuse) from
+  // disk so a restart does not immediately re-try a recently-cooled key.
+  void loadKeyState()
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settingsNs = ctx.fiber.entry?.options.id ?? NS
   let lastRaw: ReturnType<Config['providers']['get']> | undefined
@@ -267,23 +273,25 @@ export function apply(ctx: Context, config: Config): void {
     if (refs.length === 0) return { hit: false }
     const credentials = ctx.get('credentials')
     const now = Date.now()
-    // The rotation pointer starts wherever the previous request's cooldown
-    // advanced it, so successive requests walk the sequence forward and a
-    // cooled reference is skipped.
+    // Auth-failed references are excluded for the whole session; a cooled one
+    // is skipped until its window expires. Neither is re-tried this request.
     const state = keyStates.get(provider)
-    const cooling = (ref: string): boolean => {
+    const usable = (ref: string): boolean => {
+      if (state?.excluded.get(ref) === true) return false
       const until = state?.cooled.get(ref)
-      return until !== undefined && until > now
+      return until === undefined || until <= now
     }
-    const order = [
-      ...refs.slice((state?.pointer ?? 0) % refs.length),
-      ...refs.slice(0, (state?.pointer ?? 0) % refs.length),
-    ]
-    // A first pass skips only the cooled references; when the whole sequence
-    // cools down, fall back to the strict order so a request still goes out
-    // under the shortest remaining cooldown rather than failing.
-    const candidates = order.filter(ref => !cooling(ref))
-    const tried = candidates.length > 0 ? candidates : order
+    // Fair rotation: the next candidate is the least-recently-used usable
+    // reference (never-used references rank above every used one), not a
+    // round-robin pointer that a cooled reference would still advance.
+    const lastUsed = (ref: string): number => state?.lastUsed.get(ref) ?? 0
+    const order = refs.filter(usable).sort((a, b) => lastUsed(a) - lastUsed(b))
+    // When every reference is cooled (or the endpoint fuse is tripped), a
+    // fresh request cannot wait out a minute-scale window: the retry owner
+    // already owns the backoff, and the settle path cooled the key after the
+    // request it served. Fall back to the strict reference order so the
+    // request still goes out under the shortest remaining cooldown.
+    const tried = order.length > 0 ? order : refs.filter(ref => state?.excluded.get(ref) !== true)
     for (const ref of tried) {
       const resolved = credentials !== undefined
         ? (await credentials.resolve(ref))?.value
@@ -339,7 +347,16 @@ export function apply(ctx: Context, config: Config): void {
       )
     },
     onKeyRateLimited: (provider, ref, retryAfterMs) => {
-      coolProviderKey(provider, ref, Date.now() + (retryAfterMs ?? DEFAULT_RATE_LIMIT_COOLDOWN_MS))
+      coolProviderKey(provider, ref, retryAfterMs)
+    },
+    onKeyAuthFailed: (provider, ref) => {
+      excludeProviderKey(provider, ref)
+    },
+    onServerFailure: (provider) => {
+      tripEndpointFuse(provider)
+    },
+    onKeySucceeded: (provider, ref) => {
+      markKeyUsed(provider, ref)
     },
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
@@ -454,8 +471,218 @@ export function apply(ctx: Context, config: Config): void {
 /** Default cooling window for one credential after it is rate-limited, before the provider's own hint. */
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000
 
-/** The fallback key rotation and cooling state of one provider route, kept process-wide. */
-const keyStates = new Map<string, { pointer: number, cooled: Map<string, number> }>()
+/**
+ * The fallback key rotation and cooling state of one provider route, kept
+ * process-wide. Per reference: the epoch when it entered cooldown, how many
+ * consecutive 429s have accumulated (exponential backoff), the epoch of its
+ * last successful use (least-recently-used rotation), and whether an auth
+ * failure (401/403) has permanently excluded it for this session.
+ */
+const keyStates = new Map<string, {
+  cooled: Map<string, number>
+  consecutive429: Map<string, number>
+  lastUsed: Map<string, number>
+  excluded: Map<string, boolean>
+} | undefined>()
+
+/**
+ * The per-provider cooldown state persisted to disk. Written after every
+ * mutation so a restart resumes the same rotation state; read at boot so a
+ * recently-cooled key is not immediately re-tried.
+ */
+interface PersistedKeyState {
+  version: 1
+  /** provider route name → ref → epoch ms */
+  cooled: Record<string, Record<string, number>>
+  /** provider route name → ref → count */
+  consecutive429: Record<string, Record<string, number>>
+  /** provider route name → ref → epoch ms of last successful use */
+  lastUsed: Record<string, Record<string, number>>
+  /** provider route name → ref → true when permanently excluded */
+  excluded: Record<string, Record<string, boolean>>
+  /** provider route name → epoch ms when the endpoint fuse was tripped */
+  endpointFuses: Record<string, number>
+  updatedAt: number
+}
+
+/** The disk location of the persisted key-state file. */
+function keyStatePath(): string {
+  return joinPath(homedir(), '.dsh', 'llm-pi-ai-key-state.json')
+}
+
+/**
+ * Load the persisted key state from disk into the process-wide maps. Called
+ * once at plugin mount so a restart resumes the rotation state; a missing or
+ * corrupt file is treated as empty state (first boot).
+ */
+async function loadKeyState(): Promise<void> {
+  try {
+    const raw = await readFile(keyStatePath(), 'utf8')
+    const parsed = JSON.parse(raw) as PersistedKeyState
+    if (parsed.version !== 1) return
+    for (const [provider, refs] of Object.entries(parsed.cooled ?? {})) {
+      let state = keyStates.get(provider)
+      if (state === undefined) {
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        keyStates.set(provider, state)
+      }
+      for (const [ref, until] of Object.entries(refs)) {
+        state.cooled.set(ref, until)
+      }
+    }
+    for (const [provider, refs] of Object.entries(parsed.consecutive429 ?? {})) {
+      let state = keyStates.get(provider)
+      if (state === undefined) {
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        keyStates.set(provider, state)
+      }
+      for (const [ref, count] of Object.entries(refs)) {
+        state.consecutive429.set(ref, count)
+      }
+    }
+    for (const [provider, refs] of Object.entries(parsed.lastUsed ?? {})) {
+      let state = keyStates.get(provider)
+      if (state === undefined) {
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        keyStates.set(provider, state)
+      }
+      for (const [ref, epoch] of Object.entries(refs)) {
+        state.lastUsed.set(ref, epoch)
+      }
+    }
+    for (const [provider, refs] of Object.entries(parsed.excluded ?? {})) {
+      let state = keyStates.get(provider)
+      if (state === undefined) {
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        keyStates.set(provider, state)
+      }
+      for (const [ref, flag] of Object.entries(refs)) {
+        if (flag) state.excluded.set(ref, true)
+      }
+    }
+    for (const [provider, until] of Object.entries(parsed.endpointFuses ?? {})) {
+      if (until > Date.now()) endpointFuses.set(provider, until)
+    }
+  } catch {
+    // First boot or corrupt file: start with empty state.
+  }
+}
+
+/**
+ * Persist the current process-wide key state to disk. Called after every
+ * mutation (cool, markUsed, exclude, tripFuse) so a restart resumes.
+ * Fire-and-forget: a disk failure must not block the request path.
+ */
+function persistKeyState(): void {
+  const snapshot: PersistedKeyState = {
+    version: 1,
+    cooled: {},
+    consecutive429: {},
+    lastUsed: {},
+    excluded: {},
+    endpointFuses: {},
+    updatedAt: Date.now(),
+  }
+  for (const [provider, state] of keyStates) {
+    if (state === undefined) continue
+    if (state.cooled.size > 0) {
+      snapshot.cooled[provider] = Object.fromEntries(state.cooled)
+    }
+    if (state.consecutive429.size > 0) {
+      snapshot.consecutive429[provider] = Object.fromEntries(state.consecutive429)
+    }
+    if (state.lastUsed.size > 0) {
+      snapshot.lastUsed[provider] = Object.fromEntries(state.lastUsed)
+    }
+    if (state.excluded.size > 0) {
+      snapshot.excluded[provider] = Object.fromEntries(state.excluded)
+    }
+  }
+  for (const [provider, until] of endpointFuses) {
+    if (until > Date.now()) snapshot.endpointFuses[provider] = until
+  }
+  const dir = dirname(keyStatePath())
+  void mkdir(dir, { recursive: true })
+    .then(() => writeFile(keyStatePath(), JSON.stringify(snapshot, null, 2), 'utf8'))
+    .catch(() => { /* disk failure is non-fatal */ })
+}
+
+/** Export the current in-memory state as a plain JSON object (for diagnostics). */
+export function getKeyStateSnapshot(): PersistedKeyState {
+  const snapshot: PersistedKeyState = {
+    version: 1,
+    cooled: {},
+    consecutive429: {},
+    lastUsed: {},
+    excluded: {},
+    endpointFuses: {},
+    updatedAt: Date.now(),
+  }
+  for (const [provider, state] of keyStates) {
+    if (state === undefined) continue
+    if (state.cooled.size > 0) {
+      snapshot.cooled[provider] = Object.fromEntries(
+        [...state.cooled].filter(([, until]) => until > Date.now()),
+      )
+    }
+    if (state.consecutive429.size > 0) {
+      snapshot.consecutive429[provider] = Object.fromEntries(state.consecutive429)
+    }
+    if (state.lastUsed.size > 0) {
+      snapshot.lastUsed[provider] = Object.fromEntries(state.lastUsed)
+    }
+    if (state.excluded.size > 0) {
+      snapshot.excluded[provider] = Object.fromEntries(state.excluded)
+    }
+  }
+  for (const [provider, until] of endpointFuses) {
+    if (until > Date.now()) snapshot.endpointFuses[provider] = until
+  }
+  return snapshot
+}
+
+/** The disk location of the persisted key-state file (exported for tests). */
+export function keyStateFilePath(): string {
+  return keyStatePath()
+}
+
+/** Load the persisted key state; exported for tests. */
+export async function loadPersistedKeyState(): Promise<void> {
+  await loadKeyState()
+}
+
+/** Persist the current state; exported for tests. */
+export function persistCurrentKeyState(): void {
+  persistKeyState()
+}
+
+/** Per-provider endpoint fuse: after a 5xx the whole route cools this long. */
+const endpointFuses = new Map<string, number>()
+
+/**
+ * Wait out an endpoint fuse or the shortest reference cooldown, capped so a
+ * request still goes out under the shortest remaining window rather than
+ * stalling forever.
+ */
+async function waitOutFuse(
+  provider: string,
+  refs: readonly string[],
+): Promise<void> {
+  const now = Date.now()
+  const fuseUntil = endpointFuses.get(provider)
+  const minRefUntil = refs.reduce<number | undefined>((acc, ref) => {
+    const until = keyStates.get(provider)?.cooled.get(ref)
+    if (until === undefined) return acc
+    return acc === undefined ? until : Math.min(acc, until)
+  }, undefined)
+  const target = [fuseUntil, minRefUntil].filter((v): v is number => v !== undefined && v > now)
+  if (target.length === 0) return
+  const waitMs = Math.max(0, Math.min(...target) - now)
+  if (waitMs === 0) return
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, waitMs)
+  })
+}
 
 /** Per-request outcome of a key resolution: which reference carried the value. */
 export interface KeySelection {
@@ -468,20 +695,81 @@ export interface KeySelection {
 }
 
 /**
- * Mark one credential reference of a route as rate-limited: until `until`,
- * key selection skips it and the rotation pointer advances so the next
- * request lands on a different key. The retry owner (`dsh-llm-retry`) waits
- * out the backoff; when it resumes, the cooled reference is simply skipped.
- * Exposed for tests of the cooldown bookkeeping.
+ * Mark one credential reference of a route as rate-limited. The cooldown
+ * window is the provider's retry hint (when carried) or the default, floored
+ * at the default so a hint shorter than it cannot flap; each consecutive 429
+ * doubles the window and adds jitter so a persistently limited key is not
+ * re-tried in a tight loop. A successful hit resets the counter. The retry
+ * owner (`dsh-llm-retry`) waits out the backoff; when it resumes, the cooled
+ * reference is simply skipped. Exposed for tests of the cooldown bookkeeping.
  */
-export function coolProviderKey(provider: string, ref: string, until: number): void {
+export function coolProviderKey(
+  provider: string,
+  ref: string,
+  retryAfterMs?: number,
+): void {
   let state = keyStates.get(provider)
-  if (state === undefined) { state = { pointer: 0, cooled: new Map() }; keyStates.set(provider, state) }
+  if (state === undefined) {
+    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+    keyStates.set(provider, state)
+  }
+  const consecutive = state.consecutive429.get(ref) ?? 0
+  const base = Math.max(retryAfterMs ?? 0, DEFAULT_RATE_LIMIT_COOLDOWN_MS)
+  const window = base * 2 ** consecutive
+  const jitter = Math.floor(Math.random() * 5_000)
+  const until = Date.now() + window + jitter
   state.cooled.set(ref, until)
-  state.pointer += 1
+  state.consecutive429.set(ref, consecutive + 1)
+  persistKeyState()
+}
+
+/**
+ * Record a successful request with one reference: it leaves cooldown, its
+ * consecutive-429 counter resets (the next rate limit starts from the base
+ * window again), and its last-use epoch moves to now so the least-recently-
+ * used rotation walks to a different key next.
+ */
+export function markKeyUsed(provider: string, ref: string): void {
+  const state = keyStates.get(provider)
+  if (state === undefined) return
+  state.cooled.delete(ref)
+  state.consecutive429.delete(ref)
+  state.lastUsed.set(ref, Date.now())
+  persistKeyState()
+}
+
+/**
+ * Permanently exclude one credential reference for the current session after
+ * an auth failure (401/403): rotation skips it for the life of the process,
+ * unlike a rate-limit cooldown which expires. Exposed for tests.
+ */
+export function excludeProviderKey(provider: string, ref: string): void {
+  let state = keyStates.get(provider)
+  if (state === undefined) {
+    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+    keyStates.set(provider, state)
+  }
+  state.excluded.set(ref, true)
+  persistKeyState()
+}
+
+/**
+ * Trip the per-provider endpoint fuse after a 5xx: for 30s the whole route's
+ * requests wait out the fuse instead of rotating keys (a different key on the
+ * same down endpoint cannot succeed). Exposed for tests.
+ */
+export function tripEndpointFuse(provider: string): void {
+  endpointFuses.set(provider, Date.now() + 30_000)
+  persistKeyState()
 }
 
 /** The cooldown of one reference, when it is still cooling; undefined otherwise. */
 export function providerKeyCooldownUntil(provider: string, ref: string): number | undefined {
-  return keyStates.get(provider)?.cooled.get(ref)
+  const until = keyStates.get(provider)?.cooled.get(ref)
+  return until !== undefined && until > Date.now() ? until : undefined
+}
+
+/** Whether one reference is permanently excluded for this session. */
+export function providerKeyExcluded(provider: string, ref: string): boolean {
+  return keyStates.get(provider)?.excluded.get(ref) === true
 }
