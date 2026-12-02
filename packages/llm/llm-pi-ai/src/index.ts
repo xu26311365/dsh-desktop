@@ -537,7 +537,7 @@ export function apply(ctx: Context, config: Config): void {
   ensureKeyStateProviders()
 
   ctx.on('loader/volatile-update', () => {
-    try { ensureRegistrationFacts(); ensureDirectory() }
+    try { ensureRegistrationFacts(); ensureDirectory(); ensureKeyStateProviders() }
     catch (error) {
       ctx.logger.error('llm-pi-ai: configuration conflicts with an existing provider route')
       ctx.logger.error(error)
@@ -569,6 +569,7 @@ export function apply(ctx: Context, config: Config): void {
     try {
       ensureRegistrationFacts()
       ensureDirectory()
+      ensureKeyStateProviders()
     } catch (error) {
       // The row whose change conflicts with another adapter's route fails alone; every other route keeps serving.
       rows = previous
