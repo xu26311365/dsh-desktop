@@ -76,7 +76,7 @@ jobs:
           Write-Host "wrote $envWin"
 
       - name: Build unsigned Windows x64 installer
-        run: pnpm run package:desktop:win:x64:unsigned --build-version 0.2.3-alpha.3
+        run: pnpm run package:desktop:win:x64:unsigned --build-version 0.2.3-alpha.3.1
         env:
           PNPM_CONFIG_STORE_DIR: D:\dsh-public-cache\.pnpm-store
 
