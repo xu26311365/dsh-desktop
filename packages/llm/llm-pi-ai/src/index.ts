@@ -287,12 +287,20 @@ export function apply(ctx: Context, config: Config): void {
     // round-robin pointer that a cooled reference would still advance.
     const lastUsed = (ref: string): number => state?.lastUsed.get(ref) ?? 0
     const order = refs.filter(usable).sort((a, b) => lastUsed(a) - lastUsed(b))
-    // When every reference is cooled (or the endpoint fuse is tripped), a
-    // fresh request cannot wait out a minute-scale window: the retry owner
-    // already owns the backoff, and the settle path cooled the key after the
-    // request it served. Fall back to the strict reference order so the
-    // request still goes out under the shortest remaining cooldown.
-    const tried = order.length > 0 ? order : refs.filter(ref => state?.excluded.get(ref) !== true)
+    // When every reference is cooled, a fresh request cannot wait out the
+    // backoff: the retry owner already owns the delay, and the settle path
+    // cooled each key after the request it served. Walk the cooled references
+    // from the lowest backoff ladder — the key whose window doubled the fewest
+    // times — rather than the strict reference order, so a shared-quota 429
+    // storm recovers on the key with the least backoff left to burn instead
+    // of re-tripping the longest one. The ladder is a deterministic proxy for
+    // the remaining window (the window is base × 2^ladder capped at
+    // MAX_RATE_LIMIT_COOLDOWN_MS), and equal ladders keep reference order
+    // (stable sort), so the choice never flips on the jitter a window carries.
+    const ladder = (ref: string): number => state?.consecutive429.get(ref) ?? 0
+    const tried = order.length > 0
+      ? order
+      : refs.filter(ref => state?.excluded.get(ref) !== true).sort((a, b) => ladder(a) - ladder(b))
     for (const ref of tried) {
       const resolved = credentials !== undefined
         ? (await credentials.resolve(ref))?.value
@@ -317,11 +325,24 @@ export function apply(ctx: Context, config: Config): void {
     // A miss with at least one reference fails loud: no ambient fallback,
     // and the references are named so the fix is where to store them.
     const joined = refs.join(' or ')
+    // An exclusion is not a missing value: when every reference a pool can
+    // offer sits behind an auth-failure exclusion, the "none of which is set"
+    // wording would send the user to store keys that are already stored. Name
+    // the excluded references and the one thing that clears them — a fresh
+    // write through the credentials service clears the exclusion (the plugin
+    // listens for the store's committed-write event).
+    const excludedNow = refs.filter(ref => state?.excluded.get(ref) === true)
+    const exclusionNote = excludedNow.length > 0
+      ? `; ${excludedNow.join(' or ')} ${excludedNow.length === 1 ? 'is' : 'are'} still excluded after`
+      + ' this session\'s auth failure, so rotation skipped them although a value is stored —'
+      + ' writing a new value for one of them through the credentials service (the web Models page)'
+      + ' clears the exclusion'
+      : ''
     throw new LlmError(
       `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${joined}, none of`
-      + ` which is set — store one of them through the credentials service (the web Models page writes it) or`
-      + ' export it, and remove apiKeyEnv and fallbackApiKeys only if this provider should authenticate from'
-      + ' pi-ai\'s own environment discovery',
+      + ` which is set${exclusionNote} — store one of them through the credentials service (the web Models`
+      + ' page writes it) or export it, and remove apiKeyEnv and fallbackApiKeys only if this provider'
+      + ' should authenticate from pi-ai\'s own environment discovery',
       'MISSING_CREDENTIAL',
     )
   }
@@ -356,6 +377,29 @@ export function apply(ctx: Context, config: Config): void {
     onServerFailure: (provider) => {
       tripEndpointFuse(provider)
     },
+    waitEndpointFuse: (provider, signal) => new Promise<void>(resolve => {
+      const remaining = endpointFuseRemainingMs(provider)
+      if (remaining <= 0) {
+        resolve()
+        return
+      }
+      // The fuse parks the request in place until the route cools off; the
+      // owning request's abort ends the wait early so a cancellation never
+      // bleeds into a downstream wait.
+      let finished = false
+      const finish = (): void => {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, remaining)
+      if (signal !== undefined) {
+        if (signal.aborted) finish()
+        else signal.addEventListener('abort', finish, { once: true })
+      }
+    }),
     onKeySucceeded: (provider, ref) => {
       markKeyUsed(provider, ref)
     },
@@ -500,6 +544,24 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 
+  // A committed write through the credentials service (the web Models page's
+  // `remote.credentials.set`, a hand-edited `.env` observed by the local
+  // watcher, or a process reload) clears the auth-failure exclusion on the
+  // reference it named: the user replaced the value that failed, so the pool
+  // gets one more chance at it. The old value's cooldown and 429 ladder are
+  // irrelevant to the new one and are cleared together.
+  ctx.on('credentials/reference-updated', (ref) => {
+    let changed = false
+    for (const [, state] of keyStates) {
+      if (state?.excluded.get(ref) !== true) continue
+      state.excluded.delete(ref)
+      state.cooled.delete(ref)
+      state.consecutive429.delete(ref)
+      changed = true
+    }
+    if (changed) persistKeyState()
+  })
+
   // Provides `ctx.piAiProviders` for as long as this row runs.
   new PiAiProviderRegistry(ctx, (next) => {
     const previous = rows
@@ -518,6 +580,14 @@ export function apply(ctx: Context, config: Config): void {
 }
 /** Default cooling window for one credential after it is rate-limited, before the provider's own hint. */
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000
+/**
+ * Ceiling on the exponential 429 backoff: keys that share one account-level
+ * quota bucket all get rate-limited together, so an uncapped doubling ladder
+ * would freeze the whole pool for weeks after a single day of daily-quota
+ * exhaustion. Capping the window keeps the backoff bounded while a daily
+ * quota reset (or the bucket refilling) restores the key.
+ */
+const MAX_RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 60_000
 
 /**
  * The fallback key rotation and cooling state of one provider route, kept
@@ -536,7 +606,13 @@ const keyStates = new Map<string, {
 /**
  * The per-provider cooldown state persisted to disk. Written after every
  * mutation so a restart resumes the same rotation state; read at boot so a
- * recently-cooled key is not immediately re-tried.
+ * recently-cooled key is not immediately re-tried. The endpoint fuse is
+ * deliberately absent from this shape: it is a sub-minute circuit breaker
+ * that is worthless across a restart, and persisting it through the shared
+ * state file would revive it in every sibling process that reads the file
+ * (each host window, each test worker) and park their requests. An older
+ * build's file may still carry an `endpointFuses` field; the loader ignores
+ * it, which is the migration.
  */
 interface PersistedKeyState {
   version: 1
@@ -548,8 +624,6 @@ interface PersistedKeyState {
   lastUsed: Record<string, Record<string, number>>
   /** provider route name → ref → true when permanently excluded */
   excluded: Record<string, Record<string, boolean>>
-  /** provider route name → epoch ms when the endpoint fuse was tripped */
-  endpointFuses: Record<string, number>
   updatedAt: number
 }
 
@@ -575,7 +649,16 @@ async function loadKeyState(): Promise<void> {
         keyStates.set(provider, state)
       }
       for (const [ref, until] of Object.entries(refs)) {
-        state.cooled.set(ref, until)
+        // A hand-edited file may carry a non-numeric entry or drop its
+        // updatedAt anchor; a NaN clamp would poison every cooled reference,
+        // so skip garbage and anchor a missing updatedAt to now.
+        if (!Number.isFinite(until)) continue
+        // A state file written by an older build may carry an uncapped ladder
+        // (weeks of backoff after a shared-quota storm); heal it at the
+        // boundary so the pool cannot stay frozen past the new ceiling.
+        const anchor = Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now()
+        const healed = Math.min(until, anchor + MAX_RATE_LIMIT_COOLDOWN_MS)
+        state.cooled.set(ref, healed)
       }
     }
     for (const [provider, refs] of Object.entries(parsed.consecutive429 ?? {})) {
@@ -608,9 +691,6 @@ async function loadKeyState(): Promise<void> {
         if (flag) state.excluded.set(ref, true)
       }
     }
-    for (const [provider, until] of Object.entries(parsed.endpointFuses ?? {})) {
-      if (until > Date.now()) endpointFuses.set(provider, until)
-    }
   } catch {
     // First boot or corrupt file: start with empty state.
   }
@@ -628,7 +708,6 @@ function persistKeyState(): void {
     consecutive429: {},
     lastUsed: {},
     excluded: {},
-    endpointFuses: {},
     updatedAt: Date.now(),
   }
   for (const [provider, state] of keyStates) {
@@ -646,9 +725,6 @@ function persistKeyState(): void {
       snapshot.excluded[provider] = Object.fromEntries(state.excluded)
     }
   }
-  for (const [provider, until] of endpointFuses) {
-    if (until > Date.now()) snapshot.endpointFuses[provider] = until
-  }
   const dir = dirname(keyStatePath())
   void mkdir(dir, { recursive: true })
     .then(() => writeFile(keyStatePath(), JSON.stringify(snapshot, null, 2), 'utf8'))
@@ -663,7 +739,6 @@ export function getKeyStateSnapshot(): PersistedKeyState {
     consecutive429: {},
     lastUsed: {},
     excluded: {},
-    endpointFuses: {},
     updatedAt: Date.now(),
   }
   for (const [provider, state] of keyStates) {
@@ -682,9 +757,6 @@ export function getKeyStateSnapshot(): PersistedKeyState {
     if (state.excluded.size > 0) {
       snapshot.excluded[provider] = Object.fromEntries(state.excluded)
     }
-  }
-  for (const [provider, until] of endpointFuses) {
-    if (until > Date.now()) snapshot.endpointFuses[provider] = until
   }
   return snapshot
 }
@@ -706,6 +778,28 @@ export function persistCurrentKeyState(): void {
 
 /** Per-provider endpoint fuse: after a 5xx the whole route cools this long. */
 const endpointFuses = new Map<string, number>()
+
+/**
+ * How long one request must wait out a live endpoint fuse before it may send
+ * anything on the route: the remaining window in milliseconds, zero when the
+ * fuse has not tripped or has already run off. Exposed for tests and for the
+ * request path that waits the fuse out in place.
+ */
+export function endpointFuseRemainingMs(provider: string): number {
+  const until = endpointFuses.get(provider)
+  if (until === undefined) return 0
+  const remaining = until - Date.now()
+  return remaining > 0 ? remaining : 0
+}
+
+/**
+ * Clear one route's endpoint fuse in place. Exported for tests: a suite whose
+ * expected failure incidentally trips the fuse must not let that live,
+ * sub-minute breaker park a later, unrelated request in the same process.
+ */
+export function clearEndpointFuse(provider: string): void {
+  endpointFuses.delete(provider)
+}
 
 /** Per-request outcome of a key resolution: which reference carried the value. */
 export interface KeySelection {
@@ -738,7 +832,10 @@ export function coolProviderKey(
   }
   const consecutive = state.consecutive429.get(ref) ?? 0
   const base = Math.max(retryAfterMs ?? 0, DEFAULT_RATE_LIMIT_COOLDOWN_MS)
-  const window = base * 2 ** consecutive
+  // The ladder doubles per consecutive 429 but never crosses the ceiling: the
+  // window is for one key's backoff, and a shared-quota 429 storm must not
+  // freeze the pool for weeks (see MAX_RATE_LIMIT_COOLDOWN_MS).
+  const window = Math.min(base * 2 ** consecutive, MAX_RATE_LIMIT_COOLDOWN_MS)
   const jitter = Math.floor(Math.random() * 5_000)
   const until = Date.now() + window + jitter
   state.cooled.set(ref, until)
@@ -779,11 +876,13 @@ export function excludeProviderKey(provider: string, ref: string): void {
 /**
  * Trip the per-provider endpoint fuse after a 5xx: for 30s the whole route's
  * requests wait out the fuse instead of rotating keys (a different key on the
- * same down endpoint cannot succeed). Exposed for tests.
+ * same down endpoint cannot succeed). The fuse is process-local: a sub-minute
+ * breaker is worthless across a restart, and a shared persisted copy would
+ * park every sibling process that reads the state file. Exposed for tests,
+ * which pass a short window instead of the default 30s.
  */
-export function tripEndpointFuse(provider: string): void {
-  endpointFuses.set(provider, Date.now() + 30_000)
-  persistKeyState()
+export function tripEndpointFuse(provider: string, windowMs = 30_000): void {
+  endpointFuses.set(provider, Date.now() + windowMs)
 }
 
 /** The cooldown of one reference, when it is still cooling; undefined otherwise. */
