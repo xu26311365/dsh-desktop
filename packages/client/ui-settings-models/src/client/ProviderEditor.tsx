@@ -55,6 +55,45 @@ import styles from './ModelsSection.module.css'
 /** Per-adapter-family curated field sets (unknown namespaces get the hint alone). */
 type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
 
+/**
+ * The 🟢/🟡/🔴 status dot plus an optional cooldown countdown for one
+ * credential reference, shared by the primary key row and the fallback
+ * pool. A reference the engine has not yet reported (a freshly added
+ * fallback, or the primary when the profile names no reference) renders
+ * no dot — it is not tracked until its first request settles.
+ */
+type T = (key: keyof typeof en) => string
+function KeyStateBadge(
+  state: LlmKeyStateInfo | undefined,
+  cooldownLabel: string | undefined,
+  t: T,
+  styles: Record<string, string>,
+): ReactNode {
+  if (state === undefined) return null
+  return (
+    <span
+      className={styles['fallbackKeyState']}
+      title={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
+      aria-label={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
+    >
+      <span className={styles[`fallbackKeyState_${state.status}`]} />
+      {cooldownLabel === undefined ? null : <span className={styles['fallbackKeyCooldown']}>{cooldownLabel}</span>}
+    </span>
+  )
+}
+
+/** The MM:SS countdown label for a cooling reference, or undefined when not cooling. */
+function cooldownLabelOf(
+  state: LlmKeyStateInfo | undefined,
+  keyStatesAt: number,
+): string | undefined {
+  if (state?.status !== 'cooling' || state.cooldownRemainingMs === undefined) return undefined
+  const remaining = Math.max(0, state.cooldownRemainingMs - (Date.now() - keyStatesAt))
+  const totalSeconds = Math.ceil(remaining / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+}
 
 
 /** Props of {@link ProviderEditor}. */
@@ -276,6 +315,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // without the page having to be touched.
   const [cooldownTick, setCooldownTick] = useState(0)
   const anyCooling = keyStates?.some(state => state.status === 'cooling') ?? false
+  const anyExcluded = keyStates?.some(state => state.status === 'excluded') ?? false
   const coolingRemaining = useMemo(() => {
     const now = Date.now()
     let minRemaining = Infinity
@@ -288,14 +328,24 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keyStates, keyStatesAt, cooldownTick])
   useEffect(() => {
-    if (!anyCooling) return
+    if (!anyCooling && !anyExcluded) return
     const timer = setInterval(() => setCooldownTick(tick => tick + 1), 1000)
     return () => clearInterval(timer)
-  }, [anyCooling])
+  }, [anyCooling, anyExcluded])
   useEffect(() => {
     if (!anyCooling || !Number.isFinite(coolingRemaining)) return
     if (coolingRemaining <= 0) { void loadKeyStates() }
   }, [anyCooling, coolingRemaining, loadKeyStates])
+  // A newly added fallback key (or a removed one) changes the refs set the
+  // engine reports: refetch so the new reference's state (usually `active`)
+  // renders a badge without the page having to be re-opened.
+  const refsSig = useMemo(
+    () => (fallbackKeyDrafts.map(slot => slot.ref ?? '').join('\0')),
+    [fallbackKeyDrafts],
+  )
+  useEffect(() => {
+    void loadKeyStates().catch(() => {})
+  }, [refsSig, loadKeyStates])
 
   const addFallbackKey = (): void => {
     setFallbackKeyDrafts(current => [...current, { value: '', ref: undefined }])
@@ -651,35 +701,47 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               {t('keyInput')}
               {authHelp}
             </span>
-            <ApiKeyInput
-              t={t}
-              value={keyText}
-              {...keyRemoval === undefined && savedCredential ? {
-                saved: {
-                  masked: detected[1].masked,
-                  ...detected[1].writable
-                    ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
-                },
-              } : {}}
-              placeholder={keyPlaceholder}
-              aria-label={t('keyInput')}
-              invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
-              aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
-              required={props.credentialRequired === true || protocolNeedsKeyHere}
-              autoFocus={props.autoFocusCredential === true}
-              disabled={disabled || keyRemoval?.removed === true}
-              onChange={(event) => {
-                // An emptied replacement keeps the saved key; only the clear action stages its removal.
-                setKeyDraft(event.target.value === '' && savedCredential ? undefined : event.target.value)
-                setFailure(undefined)
-              }}
-            />
-            {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
-            {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
-            {shownKeyFailure === undefined
-              ? null
-              : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
-            {namespace.ns === 'llm-pi-ai' ? (
+            <div className={namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? styles['primaryKeyRow'] : undefined}>
+              <div className={namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? styles['primaryKeyInput'] : undefined}>
+                <ApiKeyInput
+                  t={t}
+                  value={keyText}
+                  {...keyRemoval === undefined && savedCredential ? {
+                    saved: {
+                      masked: detected[1].masked,
+                      ...detected[1].writable
+                        ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
+                    },
+                  } : {}}
+                  placeholder={keyPlaceholder}
+                  aria-label={t('keyInput')}
+                  invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
+                  aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
+                  required={props.credentialRequired === true || protocolNeedsKeyHere}
+                  autoFocus={props.autoFocusCredential === true}
+                  disabled={disabled || keyRemoval?.removed === true}
+                  onChange={(event) => {
+                    // An emptied replacement keeps the saved key; only the clear action stages its removal.
+                    setKeyDraft(event.target.value === '' && savedCredential ? undefined : event.target.value)
+                    setFailure(undefined)
+                  }}
+                />
+                {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
+                {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
+                {shownKeyFailure === undefined
+                  ? null
+                  : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
+              </div>
+              {namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? (
+                KeyStateBadge(
+                  keyStates?.find(s => s.ref === namedRef),
+                  cooldownLabelOf(keyStates?.find(s => s.ref === namedRef), keyStatesAt),
+                  k => t(k),
+                  styles,
+                )
+              ) : null}
+            </div>
+            {namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? (
               <div className={styles['fallbackKeys']}>
                 {fallbackKeyDrafts.map((slot, i) => {
                   const savedInfo = slot.ref === undefined ? undefined : props.credentialChecks?.[slot.ref]
@@ -690,23 +752,11 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                       }
                     : undefined
                   const state = slot.ref === undefined ? undefined : keyStates?.find(s => s.ref === slot.ref)
-                  const cooldownLabel = (() => {
-                    if (state?.status !== 'cooling' || state.cooldownRemainingMs === undefined) return undefined
-                    const remaining = Math.max(0, state.cooldownRemainingMs - (Date.now() - keyStatesAt))
-                    const totalSeconds = Math.ceil(remaining / 1000)
-                    const minutes = Math.floor(totalSeconds / 60)
-                    const seconds = totalSeconds % 60
-                    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-                  })()
-                  const badge = state === undefined ? null : (
-                    <span
-                      className={styles['fallbackKeyState']}
-                      title={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
-                      aria-label={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
-                    >
-                      <span className={styles[`fallbackKeyState_${state.status}`]} />
-                      {cooldownLabel === undefined ? null : <span className={styles['fallbackKeyCooldown']}>{cooldownLabel}</span>}
-                    </span>
+                  const badge = KeyStateBadge(
+                    state,
+                    cooldownLabelOf(state, keyStatesAt),
+                    k => t(k),
+                    styles,
                   )
                   return (
                     <div
