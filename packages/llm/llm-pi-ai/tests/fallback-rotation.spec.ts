@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
 import {
@@ -133,7 +134,7 @@ describe('fallback API key rotation after a rate limit', () => {
     expect(providerKeyExcluded('clear-test', 'CLR_REF')).toBe(true)
     expect(providerKeyCooldownUntil('clear-test', 'CLR_REF')).toBeDefined()
 
-    ctx.emit('credentials/reference-updated', 'CLR_REF')
+    ctx.emit('credentials/reference-updated', credentialRef('CLR_REF'))
 
     expect(providerKeyExcluded('clear-test', 'CLR_REF')).toBe(false)
     expect(providerKeyCooldownUntil('clear-test', 'CLR_REF')).toBeUndefined()
