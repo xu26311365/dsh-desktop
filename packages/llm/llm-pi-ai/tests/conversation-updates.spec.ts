@@ -62,7 +62,7 @@ async function send(provider: string, modelId: string, options: Omit<GenerateOpt
     // The serializer requires an API key even though the local server does not authenticate.
     const adapter = new LlmPiAi.PiAiAdapter({
       profiles: () => resolveProfiles({ [provider]: { baseURL: server.url, apiKeyEnv: 'PI_CONVERSATION_TEST_KEY', transport: 'sse' } }),
-      resolveApiKey: () => Promise.resolve({ hit: apiKey !== undefined, value: apiKey }),
+      resolveApiKey: () => Promise.resolve(apiKey),
       auth: memoryAuth(),
     })
     // Use the runtime's own tool projection with this explicitly authenticated adapter.
@@ -96,7 +96,7 @@ describe('serialized conversation updates', () => {
       await ctx.plugin(LlmRuntime)
       const adapter = new LlmPiAi.PiAiAdapter({
         profiles: () => resolveProfiles({ openai: { baseURL: server.url, transport: 'sse' } }),
-        resolveApiKey: () => Promise.resolve({ hit: true, value: 'sk-fixture-key' }),
+        resolveApiKey: () => Promise.resolve('sk-fixture-key'),
         auth: memoryAuth(),
       })
       ctx.effect(() => ctx.llm.registerAdapter(['openai'], adapter))

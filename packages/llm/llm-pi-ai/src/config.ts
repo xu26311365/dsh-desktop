@@ -106,13 +106,6 @@ export type {
 export interface PiAiProviderProfile {
   /** Credential reference (environment-variable name) resolved per request through `ctx.credentials`. */
   apiKeyEnv?: string
-  /**
-   * Fallback credential references tried when the route's credential is
-   * rate-limited: each names a stored key the adapter rotates through after
-   * a 429, skipping whichever is cooling. Order is the rotation order, and a
-   * reference the primary credential already names is ignored.
-   */
-  fallbackApiKeys?: string[]
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
@@ -222,15 +215,13 @@ export interface PiAiProviderProfile {
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
 export interface ResolvedPiAiProviderProfile
-  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName' | 'requestImageMaxBytes' | 'fallbackApiKeys'> {
+  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName' | 'requestImageMaxBytes'> {
   /** Harness route key and the `Models` collection key (the configuration dict key). */
   provider: string
   /** Resolved display name for selectors and configuration surfaces. */
   displayName: string
   /** Validated credential reference, when one is configured. */
   apiKeyEnv?: CredentialRef
-  /** Rotation order for the route's fallback credential references; empty when none are set. */
-  fallbackApiKeys?: readonly CredentialRef[]
   /** Positive finite provider-idle interval after defaulting. */
   streamIdleTimeoutMs: number
   /** Positive request-level base64 image payload bound after defaulting. */
@@ -381,7 +372,6 @@ const modelOverride: z<PiAiModelOverride> = z.object(modelFields)
 
 const profile = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
-  fallbackApiKeys: z.array(z.string().role('credential-ref')).default([]),
   displayName: z.string(),
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
@@ -597,16 +587,13 @@ export function resolveProfiles(
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message
     }
-    const { apiKeyEnv, fallbackApiKeys, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
+    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
     resolved.set(provider, {
       ...rest,
       ...requestImageMaxBytes === undefined ? {} : { maxImageBytes: requestImageMaxBytes },
       provider,
       displayName,
       ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
-      ...fallbackApiKeys !== undefined && fallbackApiKeys.length > 0 ? {
-        fallbackApiKeys: Object.freeze(fallbackApiKeys.map(ref => credentialRef(ref))),
-      } : {},
       streamIdleTimeoutMs,
       maxRequestImageBytes,
       maxRequestImages,

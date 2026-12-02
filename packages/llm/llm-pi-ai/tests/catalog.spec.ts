@@ -1173,7 +1173,7 @@ describe('resolution snapshots', () => {
       profiles: () => current,
       // Credential resolution is the real await inside a stream call, and the
       // window a configuration change has to land in.
-      resolveApiKey: async (provider) => { if (provider === 'deepseek') await held; return { hit: true, value: 'k' } },
+      resolveApiKey: async (provider) => { if (provider === 'deepseek') await held; return 'k' },
       auth: memoryAuth(),
     })
 
@@ -1205,7 +1205,7 @@ describe('resolution snapshots', () => {
     let current = resolveProfiles({ deepseek: { baseURL: `${first.url}/v1` } })
     const adapter = new PiAiAdapter({
       profiles: () => current,
-      resolveApiKey: () => Promise.resolve({ hit: true, value: 'k' }),
+      resolveApiKey: () => Promise.resolve('k'),
       auth: memoryAuth(),
     })
     const drain = async (): Promise<void> => {

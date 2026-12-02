@@ -83,14 +83,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
-import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
-import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider, LlmKeyStateInfo } from '@deepseek-ai/dsh-llm'
+import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
 import { deepEqualJson } from '@deepseek-ai/dsh-util-values'
-import { homedir } from 'node:os'
-import { readFile, writeFile, mkdir } from 'node:fs/promises'
-import { join as joinPath, dirname } from 'node:path'
 import { PiAiAdapter } from './adapter.ts'
 import { authContextFrom, credentialStoreFrom } from './auth.ts'
 import { catalogProvider, catalogProviderIds } from './catalog.ts'
@@ -209,9 +205,6 @@ function directoryEntries(
 
 /** Register one generic pi-ai adapter for the routes of its dict and of the provider rows. */
 export function apply(ctx: Context, config: Config): void {
-  // Resume the persisted rotation state (cooldowns, exclusions, fuse) from
-  // disk so a restart does not immediately re-try a recently-cooled key.
-  void loadKeyState()
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
   const settingsNs = ctx.fiber.entry?.options.id ?? NS
   let lastRaw: ReturnType<Config['providers']['get']> | undefined
@@ -258,91 +251,40 @@ export function apply(ctx: Context, config: Config): void {
     return raw
   })
 
-    const resolveApiKey = async (
-      provider: string,
-      profile: ResolvedPiAiProviderProfile,
-    ): Promise<KeySelection> => {
-    // A profile that names no credential at all defers to pi-ai's
-    // provider-native discovery: only its fallback pool is rotated. Once it
-    // names one, the primary reference joins the rotation and a miss must
-    // fail loud — handing pi-ai `undefined` would let it pick up an
-    // unrelated ambient key (OPENAI_API_KEY and friends), billing another
-    // tenant for a request the deployment meant to authenticate differently.
-    const refs = profile.apiKeyEnv === undefined
-      ? [...(profile.fallbackApiKeys ?? [])]
-      : rotationRefs(profile)
-    if (refs.length === 0) return { hit: false }
+  const resolveApiKey = async (
+    provider: string,
+    profile: ResolvedPiAiProviderProfile,
+  ): Promise<string | undefined> => {
+    const ref = profile.apiKeyEnv
+    // Only a profile that names no credential at all defers to pi-ai's
+    // provider-native discovery. Once one is named, a miss must fail loud:
+    // handing pi-ai `undefined` would let it pick up an unrelated ambient key
+    // (OPENAI_API_KEY and friends), billing another tenant for a request the
+    // deployment meant to authenticate differently.
+    if (ref === undefined) return undefined
     const credentials = ctx.get('credentials')
-    const now = Date.now()
-    // Auth-failed references are excluded for the whole session; a cooled one
-    // is skipped until its window expires. Neither is re-tried this request.
-    const state = keyStates.get(provider)
-    const usable = (ref: string): boolean => {
-      if (state?.excluded.get(ref) === true) return false
-      const until = state?.cooled.get(ref)
-      return until === undefined || until <= now
-    }
-    // Fair rotation: the next candidate is the least-recently-used usable
-    // reference (never-used references rank above every used one), not a
-    // round-robin pointer that a cooled reference would still advance.
-    const lastUsed = (ref: string): number => state?.lastUsed.get(ref) ?? 0
-    const order = refs.filter(usable).sort((a, b) => lastUsed(a) - lastUsed(b))
-    // When every reference is cooled, a fresh request cannot wait out the
-    // backoff: the retry owner already owns the delay, and the settle path
-    // cooled each key after the request it served. Walk the cooled references
-    // from the lowest backoff ladder — the key whose window doubled the fewest
-    // times — rather than the strict reference order, so a shared-quota 429
-    // storm recovers on the key with the least backoff left to burn instead
-    // of re-tripping the longest one. The ladder is a deterministic proxy for
-    // the remaining window (the window is base × 2^ladder capped at
-    // MAX_RATE_LIMIT_COOLDOWN_MS), and equal ladders keep reference order
-    // (stable sort), so the choice never flips on the jitter a window carries.
-    const ladder = (ref: string): number => state?.consecutive429.get(ref) ?? 0
-    const tried = order.length > 0
-      ? order
-      : refs.filter(ref => state?.excluded.get(ref) !== true).sort((a, b) => ladder(a) - ladder(b))
-    for (const ref of tried) {
-      const resolved = credentials !== undefined
-        ? (await credentials.resolve(ref))?.value
-        // Without the seam the environment is the whole credential plane.
-        : launchEnvironmentOf(ctx).get(ref)?.value
-      if (resolved === undefined || resolved.length === 0) continue
+    const hit = credentials !== undefined
+      ? (await credentials.resolve(ref))?.value
+      // Without the seam the environment is the whole credential plane.
+      : launchEnvironmentOf(ctx).get(ref)?.value
+    if (hit !== undefined && hit.length > 0) {
       // A stored key picks up surrounding whitespace, which is trimmed. Any other defect fails here, where the
       // reference to fix can be named, instead of inside `fetch`.
-      const checked = normalizeApiKey(resolved)
-      if (!checked.ok) {
-        // The key never enters the text. The Models page is named as its usual writer; a hand-edited `.env` or a shell
-        // export can supply the same value.
-        const defect: Record<ApiKeyRejection, string> = {
-          empty: `is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`,
-          illegalCharacters: 'contains characters no HTTP header can carry;'
-            + ` set ${ref} to the raw key alone (the web Models page writes it)`,
-        }
-        throw new LlmError(`llm-pi-ai: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE)
+      const checked = normalizeApiKey(hit)
+      if (checked.ok) return checked.value
+      // The key never enters the text. The Models page is named as its usual writer; a hand-edited `.env` or a shell
+      // export can supply the same value.
+      const defect: Record<ApiKeyRejection, string> = {
+        empty: `is blank; set ${ref} to the raw key (the web Models page writes it) or export it in the launching environment`,
+        illegalCharacters: 'contains characters no HTTP header can carry;'
+          + ` set ${ref} to the raw key alone (the web Models page writes it)`,
       }
-      return { hit: true, ref, value: checked.value }
+      throw new LlmError(`llm-pi-ai: the API key resolved from ${ref} ${defect[checked.reason]}`, INVALID_CREDENTIAL_CODE)
     }
-    // A miss with at least one reference fails loud: no ambient fallback,
-    // and the references are named so the fix is where to store them.
-    const joined = refs.join(' or ')
-    // An exclusion is not a missing value: when every reference a pool can
-    // offer sits behind an auth-failure exclusion, the "none of which is set"
-    // wording would send the user to store keys that are already stored. Name
-    // the excluded references and the one thing that clears them — a fresh
-    // write through the credentials service clears the exclusion (the plugin
-    // listens for the store's committed-write event).
-    const excludedNow = refs.filter(ref => state?.excluded.get(ref) === true)
-    const exclusionNote = excludedNow.length > 0
-      ? `; ${excludedNow.join(' or ')} ${excludedNow.length === 1 ? 'is' : 'are'} still excluded after`
-      + ' this session\'s auth failure, so rotation skipped them although a value is stored —'
-      + ' writing a new value for one of them through the credentials service (the web Models page)'
-      + ' clears the exclusion'
-      : ''
     throw new LlmError(
-      `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${joined}, none of`
-      + ` which is set${exclusionNote} — store one of them through the credentials service (the web Models`
-      + ' page writes it) or export it, and remove apiKeyEnv and fallbackApiKeys only if this provider'
-      + ' should authenticate from pi-ai\'s own environment discovery',
+      `llm-pi-ai: no credential for provider route "${provider}"; its profile resolves ${ref}, which is not`
+      + ` set — store ${ref} through the credentials service (the web Models page writes it) or export it,`
+      + ' and remove apiKeyEnv only if this provider should authenticate from pi-ai\'s own environment discovery',
       'MISSING_CREDENTIAL',
     )
   }
@@ -367,41 +309,6 @@ export function apply(ctx: Context, config: Config): void {
         `llm-pi-ai: unusable replay state on assistant history for route "${provider}/${model}";`
         + ` sending that message as provider-neutral content (${reason})`,
       )
-    },
-    onKeyRateLimited: (provider, ref, retryAfterMs) => {
-      coolProviderKey(provider, ref, retryAfterMs)
-    },
-    onKeyAuthFailed: (provider, ref) => {
-      excludeProviderKey(provider, ref)
-    },
-    onServerFailure: (provider) => {
-      tripEndpointFuse(provider)
-    },
-    waitEndpointFuse: (provider, signal) => new Promise<void>(resolve => {
-      const remaining = endpointFuseRemainingMs(provider)
-      if (remaining <= 0) {
-        resolve()
-        return
-      }
-      // The fuse parks the request in place until the route cools off; the
-      // owning request's abort ends the wait early so a cancellation never
-      // bleeds into a downstream wait.
-      let finished = false
-      const finish = (): void => {
-        if (finished) return
-        finished = true
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', finish)
-        resolve()
-      }
-      const timer = setTimeout(finish, remaining)
-      if (signal !== undefined) {
-        if (signal.aborted) finish()
-        else signal.addEventListener('abort', finish, { once: true })
-      }
-    }),
-    onKeySucceeded: (provider, ref) => {
-      markKeyUsed(provider, ref)
     },
     onThinkingOmitted: ({ provider, model, count }) => {
       ctx.logger.debug(`llm-pi-ai: omitted stale thinking from ${count} assistant message(s) for route "${provider}/${model}"`)
@@ -444,7 +351,7 @@ export function apply(ctx: Context, config: Config): void {
     if (profile === undefined) return undefined
     return {
       headers: profile.headers,
-      resolveApiKey: async () => (await resolveApiKey(provider, profile)).value,
+      resolveApiKey: () => resolveApiKey(provider, profile),
     }
   }
   // Interrogating an endpoint is a configuration-time action over a draft, so
@@ -488,78 +395,13 @@ export function apply(ctx: Context, config: Config): void {
     registeredFacts = facts
   }
   ensureRegistrationFacts()
-  /**
-   * The credential references a provider route rotates over: the primary key
-   * (its named `apiKeyEnv`, or the derived conventional reference the Models
-   * page stores under when the profile leaves `apiKeyEnv` unset) first, then
-   * the fallback pool. A profile naming no reference at all defers to
-   * provider-native discovery and carries no rotation pool.
-   */
-  const rotationRefs = (profile: ResolvedPiAiProviderProfile): readonly CredentialRef[] => {
-    return [profile.apiKeyEnv!, ...(profile.fallbackApiKeys ?? [])]
-  }
-
-  /**
-   * The references a provider's key-state reader reports: the same set the
-   * rotation engine walks. A profile naming no credential defers to
-   * provider-native discovery and carries only its fallback pool; one that
-   * names a reference rotates primary plus fallback.
-   */
-  const keyStateRefs = (profile: ResolvedPiAiProviderProfile): readonly CredentialRef[] =>
-    profile.apiKeyEnv === undefined
-      ? [...(profile.fallbackApiKeys ?? [])]
-      : rotationRefs(profile)
-
-  /** Live key-state readers, keyed by provider; kept in sync with the route set. */
-  const keyStateDisposers = new Map<string, () => void>()
-  const ensureKeyStateProviders = (): void => {
-    for (const [provider, profile] of profiles()) {
-      if (keyStateDisposers.has(provider)) continue
-      const refs = keyStateRefs(profile)
-      if (refs.length === 0) continue
-      // The reader re-computes refs on every call so a profile whose fallback
-      // pool changed after registration (a new key stored through the Models
-      // page) is reported without a re-registration.
-      const dispose = ctx.llm.registerKeyStateProvider(provider, () => {
-        const current = profiles().get(provider)
-        const freshRefs = current !== undefined ? keyStateRefs(current) : refs
-        return keyStatesOf(provider, freshRefs)
-      })
-      keyStateDisposers.set(provider, dispose)
-    }
-    for (const [provider, dispose] of keyStateDisposers) {
-      if (!profiles().has(provider)) {
-        dispose()
-        keyStateDisposers.delete(provider)
-      }
-    }
-  }
-  ensureKeyStateProviders()
 
   ctx.on('loader/volatile-update', () => {
-    try { ensureRegistrationFacts(); ensureDirectory(); ensureKeyStateProviders() }
+    try { ensureRegistrationFacts(); ensureDirectory() }
     catch (error) {
       ctx.logger.error('llm-pi-ai: configuration conflicts with an existing provider route')
       ctx.logger.error(error)
     }
-  })
-
-  // A committed write through the credentials service (the web Models page's
-  // `remote.credentials.set`, a hand-edited `.env` observed by the local
-  // watcher, or a process reload) clears the auth-failure exclusion on the
-  // reference it named: the user replaced the value that failed, so the pool
-  // gets one more chance at it. The old value's cooldown and 429 ladder are
-  // irrelevant to the new one and are cleared together.
-  ctx.on('credentials/reference-updated', (ref) => {
-    let changed = false
-    for (const [, state] of keyStates) {
-      if (state?.excluded.get(ref) !== true) continue
-      state.excluded.delete(ref)
-      state.cooled.delete(ref)
-      state.consecutive429.delete(ref)
-      changed = true
-    }
-    if (changed) persistKeyState()
   })
 
   // Provides `ctx.piAiProviders` for as long as this row runs.
@@ -569,7 +411,6 @@ export function apply(ctx: Context, config: Config): void {
     try {
       ensureRegistrationFacts()
       ensureDirectory()
-      ensureKeyStateProviders()
     } catch (error) {
       // The row whose change conflicts with another adapter's route fails alone; every other route keeps serving.
       rows = previous
@@ -578,347 +419,4 @@ export function apply(ctx: Context, config: Config): void {
       throw error
     }
   })
-}
-/** Default cooling window for one credential after it is rate-limited, before the provider's own hint. */
-const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000
-/**
- * Ceiling on the exponential 429 backoff: keys that share one account-level
- * quota bucket all get rate-limited together, so an uncapped doubling ladder
- * would freeze the whole pool for weeks after a single day of daily-quota
- * exhaustion. Capping the window keeps the backoff bounded while a daily
- * quota reset (or the bucket refilling) restores the key.
- */
-const MAX_RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 60_000
-
-/**
- * The fallback key rotation and cooling state of one provider route, kept
- * process-wide. Per reference: the epoch when it entered cooldown, how many
- * consecutive 429s have accumulated (exponential backoff), the epoch of its
- * last successful use (least-recently-used rotation), and whether an auth
- * failure (401/403) has permanently excluded it for this session.
- */
-const keyStates = new Map<string, {
-  cooled: Map<string, number>
-  consecutive429: Map<string, number>
-  lastUsed: Map<string, number>
-  excluded: Map<string, boolean>
-} | undefined>()
-
-/**
- * The per-provider cooldown state persisted to disk. Written after every
- * mutation so a restart resumes the same rotation state; read at boot so a
- * recently-cooled key is not immediately re-tried. The endpoint fuse is
- * deliberately absent from this shape: it is a sub-minute circuit breaker
- * that is worthless across a restart, and persisting it through the shared
- * state file would revive it in every sibling process that reads the file
- * (each host window, each test worker) and park their requests. An older
- * build's file may still carry an `endpointFuses` field; the loader ignores
- * it, which is the migration.
- */
-interface PersistedKeyState {
-  version: 1
-  /** provider route name → ref → epoch ms */
-  cooled: Record<string, Record<string, number>>
-  /** provider route name → ref → count */
-  consecutive429: Record<string, Record<string, number>>
-  /** provider route name → ref → epoch ms of last successful use */
-  lastUsed: Record<string, Record<string, number>>
-  /** provider route name → ref → true when permanently excluded */
-  excluded: Record<string, Record<string, boolean>>
-  updatedAt: number
-}
-
-/** The disk location of the persisted key-state file. */
-function keyStatePath(): string {
-  return joinPath(homedir(), '.dsh', 'llm-pi-ai-key-state.json')
-}
-
-/**
- * Load the persisted key state from disk into the process-wide maps. Called
- * once at plugin mount so a restart resumes the rotation state; a missing or
- * corrupt file is treated as empty state (first boot).
- */
-async function loadKeyState(): Promise<void> {
-  try {
-    const raw = await readFile(keyStatePath(), 'utf8')
-    const parsed = JSON.parse(raw) as PersistedKeyState
-    if (parsed.version !== 1) return
-    for (const [provider, refs] of Object.entries(parsed.cooled ?? {})) {
-      let state = keyStates.get(provider)
-      if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
-        keyStates.set(provider, state)
-      }
-      for (const [ref, until] of Object.entries(refs)) {
-        // A hand-edited file may carry a non-numeric entry or drop its
-        // updatedAt anchor; a NaN clamp would poison every cooled reference,
-        // so skip garbage and anchor a missing updatedAt to now.
-        if (!Number.isFinite(until)) continue
-        // A state file written by an older build may carry an uncapped ladder
-        // (weeks of backoff after a shared-quota storm); heal it at the
-        // boundary so the pool cannot stay frozen past the new ceiling.
-        const anchor = Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now()
-        const healed = Math.min(until, anchor + MAX_RATE_LIMIT_COOLDOWN_MS)
-        state.cooled.set(ref, healed)
-      }
-    }
-    for (const [provider, refs] of Object.entries(parsed.consecutive429 ?? {})) {
-      let state = keyStates.get(provider)
-      if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
-        keyStates.set(provider, state)
-      }
-      for (const [ref, count] of Object.entries(refs)) {
-        state.consecutive429.set(ref, count)
-      }
-    }
-    for (const [provider, refs] of Object.entries(parsed.lastUsed ?? {})) {
-      let state = keyStates.get(provider)
-      if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
-        keyStates.set(provider, state)
-      }
-      for (const [ref, epoch] of Object.entries(refs)) {
-        state.lastUsed.set(ref, epoch)
-      }
-    }
-    for (const [provider, refs] of Object.entries(parsed.excluded ?? {})) {
-      let state = keyStates.get(provider)
-      if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
-        keyStates.set(provider, state)
-      }
-      for (const [ref, flag] of Object.entries(refs)) {
-        if (flag) state.excluded.set(ref, true)
-      }
-    }
-  } catch {
-    // First boot or corrupt file: start with empty state.
-  }
-}
-
-/**
- * Persist the current process-wide key state to disk. Called after every
- * mutation (cool, markUsed, exclude, tripFuse) so a restart resumes.
- * Fire-and-forget: a disk failure must not block the request path.
- */
-function persistKeyState(): void {
-  const snapshot: PersistedKeyState = {
-    version: 1,
-    cooled: {},
-    consecutive429: {},
-    lastUsed: {},
-    excluded: {},
-    updatedAt: Date.now(),
-  }
-  for (const [provider, state] of keyStates) {
-    if (state === undefined) continue
-    if (state.cooled.size > 0) {
-      snapshot.cooled[provider] = Object.fromEntries(state.cooled)
-    }
-    if (state.consecutive429.size > 0) {
-      snapshot.consecutive429[provider] = Object.fromEntries(state.consecutive429)
-    }
-    if (state.lastUsed.size > 0) {
-      snapshot.lastUsed[provider] = Object.fromEntries(state.lastUsed)
-    }
-    if (state.excluded.size > 0) {
-      snapshot.excluded[provider] = Object.fromEntries(state.excluded)
-    }
-  }
-  const dir = dirname(keyStatePath())
-  void mkdir(dir, { recursive: true })
-    .then(() => writeFile(keyStatePath(), JSON.stringify(snapshot, null, 2), 'utf8'))
-    .catch(() => { /* disk failure is non-fatal */ })
-}
-
-/** Export the current in-memory state as a plain JSON object (for diagnostics). */
-export function getKeyStateSnapshot(): PersistedKeyState {
-  const snapshot: PersistedKeyState = {
-    version: 1,
-    cooled: {},
-    consecutive429: {},
-    lastUsed: {},
-    excluded: {},
-    updatedAt: Date.now(),
-  }
-  for (const [provider, state] of keyStates) {
-    if (state === undefined) continue
-    if (state.cooled.size > 0) {
-      snapshot.cooled[provider] = Object.fromEntries(
-        [...state.cooled].filter(([, until]) => until > Date.now()),
-      )
-    }
-    if (state.consecutive429.size > 0) {
-      snapshot.consecutive429[provider] = Object.fromEntries(state.consecutive429)
-    }
-    if (state.lastUsed.size > 0) {
-      snapshot.lastUsed[provider] = Object.fromEntries(state.lastUsed)
-    }
-    if (state.excluded.size > 0) {
-      snapshot.excluded[provider] = Object.fromEntries(state.excluded)
-    }
-  }
-  return snapshot
-}
-
-/** The disk location of the persisted key-state file (exported for tests). */
-export function keyStateFilePath(): string {
-  return keyStatePath()
-}
-
-/** Load the persisted key state; exported for tests. */
-export async function loadPersistedKeyState(): Promise<void> {
-  await loadKeyState()
-}
-
-/** Persist the current state; exported for tests. */
-export function persistCurrentKeyState(): void {
-  persistKeyState()
-}
-
-/** Per-provider endpoint fuse: after a 5xx the whole route cools this long. */
-const endpointFuses = new Map<string, number>()
-
-/**
- * How long one request must wait out a live endpoint fuse before it may send
- * anything on the route: the remaining window in milliseconds, zero when the
- * fuse has not tripped or has already run off. Exposed for tests and for the
- * request path that waits the fuse out in place.
- */
-export function endpointFuseRemainingMs(provider: string): number {
-  const until = endpointFuses.get(provider)
-  if (until === undefined) return 0
-  const remaining = until - Date.now()
-  return remaining > 0 ? remaining : 0
-}
-
-/**
- * Clear one route's endpoint fuse in place. Exported for tests: a suite whose
- * expected failure incidentally trips the fuse must not let that live,
- * sub-minute breaker park a later, unrelated request in the same process.
- */
-export function clearEndpointFuse(provider: string): void {
-  endpointFuses.delete(provider)
-}
-
-/** Per-request outcome of a key resolution: which reference carried the value. */
-export interface KeySelection {
-  /** True when a reference's stored value was found and used; false when the reference is absent. */
-  hit: boolean
-  /** The reference whose value the request carries; undefined only when every reference is absent. */
-  ref?: string
-  /** The resolved credential value; undefined when no reference stored a value. */
-  value?: string
-}
-
-/**
- * Mark one credential reference of a route as rate-limited. The cooldown
- * window is the provider's retry hint (when carried) or the default, floored
- * at the default so a hint shorter than it cannot flap; each consecutive 429
- * doubles the window and adds jitter so a persistently limited key is not
- * re-tried in a tight loop. A successful hit resets the counter. The retry
- * owner (`dsh-llm-retry`) waits out the backoff; when it resumes, the cooled
- * reference is simply skipped. Exposed for tests of the cooldown bookkeeping.
- */
-export function coolProviderKey(
-  provider: string,
-  ref: string,
-  retryAfterMs?: number,
-): void {
-  let state = keyStates.get(provider)
-  if (state === undefined) {
-    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
-    keyStates.set(provider, state)
-  }
-  const consecutive = state.consecutive429.get(ref) ?? 0
-  const base = Math.max(retryAfterMs ?? 0, DEFAULT_RATE_LIMIT_COOLDOWN_MS)
-  // The ladder doubles per consecutive 429 but never crosses the ceiling: the
-  // window is for one key's backoff, and a shared-quota 429 storm must not
-  // freeze the pool for weeks (see MAX_RATE_LIMIT_COOLDOWN_MS).
-  const window = Math.min(base * 2 ** consecutive, MAX_RATE_LIMIT_COOLDOWN_MS)
-  const jitter = Math.floor(Math.random() * 5_000)
-  const until = Date.now() + window + jitter
-  state.cooled.set(ref, until)
-  state.consecutive429.set(ref, consecutive + 1)
-  persistKeyState()
-}
-
-/**
- * Record a successful request with one reference: it leaves cooldown, its
- * consecutive-429 counter resets (the next rate limit starts from the base
- * window again), and its last-use epoch moves to now so the least-recently-
- * used rotation walks to a different key next.
- */
-export function markKeyUsed(provider: string, ref: string): void {
-  const state = keyStates.get(provider)
-  if (state === undefined) return
-  state.cooled.delete(ref)
-  state.consecutive429.delete(ref)
-  state.lastUsed.set(ref, Date.now())
-  persistKeyState()
-}
-
-/**
- * Permanently exclude one credential reference for the current session after
- * an auth failure (401/403): rotation skips it for the life of the process,
- * unlike a rate-limit cooldown which expires. Exposed for tests.
- */
-export function excludeProviderKey(provider: string, ref: string): void {
-  let state = keyStates.get(provider)
-  if (state === undefined) {
-    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
-    keyStates.set(provider, state)
-  }
-  state.excluded.set(ref, true)
-  persistKeyState()
-}
-
-/**
- * Trip the per-provider endpoint fuse after a 5xx: for 30s the whole route's
- * requests wait out the fuse instead of rotating keys (a different key on the
- * same down endpoint cannot succeed). The fuse is process-local: a sub-minute
- * breaker is worthless across a restart, and a shared persisted copy would
- * park every sibling process that reads the state file. Exposed for tests,
- * which pass a short window instead of the default 30s.
- */
-export function tripEndpointFuse(provider: string, windowMs = 30_000): void {
-  endpointFuses.set(provider, Date.now() + windowMs)
-}
-
-/** The cooldown of one reference, when it is still cooling; undefined otherwise. */
-export function providerKeyCooldownUntil(provider: string, ref: string): number | undefined {
-  const until = keyStates.get(provider)?.cooled.get(ref)
-  return until !== undefined && until > Date.now() ? until : undefined
-}
-
-/** Whether one reference is permanently excluded for this session. */
-export function providerKeyExcluded(provider: string, ref: string): boolean {
-  return keyStates.get(provider)?.excluded.get(ref) === true
-}
-
-/**
- * The live rotation state of one provider's credential references, in the
- * profile's rotation order, for a configuration surface to render a per-key
- * 🟢/🟡/🔴 badge. A reference with no cooldown and no exclusion is active;
- * an excluded one is permanent for the session; a cooled one carries its
- * remaining window so the surface can count it down.
- */
-export function keyStatesOf(provider: string, refs: readonly string[]): LlmKeyStateInfo[] {
-  const now = Date.now()
-  const state = keyStates.get(provider)
-  const out: LlmKeyStateInfo[] = []
-  for (const ref of refs) {
-    if (state?.excluded.get(ref) === true) {
-      out.push({ ref, status: 'excluded' })
-      continue
-    }
-    const until = state?.cooled.get(ref)
-    if (until !== undefined && until > now) {
-      out.push({ ref, status: 'cooling', cooldownRemainingMs: until - now })
-      continue
-    }
-    out.push({ ref, status: 'active' })
-  }
-  return out
 }

@@ -40,12 +40,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
      * Without a registrant the area renders nothing.
      */
     'settings.models.footer': { kind: 'list'; scope: 'root'; owner: ModelsFooterOwnerProps }
-    /**
-     * The deployment-level User-Agent override block, rendered after the
-     * provider rows. Owned by this package; without a registrant the seat
-     * renders nothing.
-     */
-    'settings.models.request-identity': { kind: 'single'; scope: 'root'; owner: RequestIdentityOwnerProps }
   }
 }
 
@@ -62,11 +56,5 @@ export interface ProviderCardExtrasOwnerProps {
 /** Owner share of the footer area (the section supplies nothing). */
 export interface ModelsFooterOwnerProps {
   /** Marker field: footer owner props are intentionally empty. */
-  children?: never
-}
-
-/** Owner share of the Request Identity seat (the section supplies nothing; the block injects its own face). */
-export interface RequestIdentityOwnerProps {
-  /** Marker field: the block injects its own value hook and writer. */
   children?: never
 }

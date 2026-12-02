@@ -155,9 +155,8 @@ export interface ModelsSettingsState {
  * @param provider - provider route id (e.g. `anthropic`, `minimax-cn`).
  * @returns the derived reference name (e.g. `MINIMAX_CN_API_KEY`).
  */
-export function deriveKeyRef(provider: string, index = 0): string {
-  const suffix = index === 0 ? '' : `_${index}`
-  return `${provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY${suffix}`
+export function deriveKeyRef(provider: string): string {
+  return `${provider.toUpperCase().replace(/[^A-Z0-9]+/g, '_')}_API_KEY`
 }
 
 /**
@@ -216,23 +215,6 @@ function apiKeyEnvOf(
   if (typeof profile !== 'object' || profile === null) return undefined
   const ref = (profile as { apiKeyEnv?: unknown }).apiKeyEnv
   return typeof ref === 'string' && ref.length > 0 ? ref : undefined
-}
-
-/**
- * The fallback credential references the user layer still names for a profile
- * (its `fallbackApiKeys`), in rotation order. Only the layer the page writes
- * is consulted: a fallback key the user has not cleared must stay visible to
- * the editor as a saved, masked reference even though its value never
- * re-loads.
- */
-function savedFallbackRefsOf(
-  namespace: SettingsNamespaceView | undefined,
-  path: readonly string[],
-  schema: SettingsSchemaOperations,
-): string[] {
-  if (namespace === undefined) return []
-  const refs = schema.getPath(namespace.user, [...path, 'fallbackApiKeys'])
-  return Array.isArray(refs) ? refs.filter((ref): ref is string => typeof ref === 'string') : []
 }
 
 /** The models settings page controller (one per settings surface). */
@@ -326,12 +308,8 @@ export class ModelsSettingsStore {
           && catalog.value.groups.some(group => group.id === 'deepseek-account' && group.models.length > 0)
       }
     }
-    const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap(row => {
-      const saved = savedFallbackRefsOf(namespaces.get(row.entry.settingsNs), row.entry.settingsPath, this.schema)
-      return row.apiKeyEnv === undefined
-        ? [deriveKeyRef(row.entry.provider), ...row.entry.nativeAuth?.env ?? [], ...saved]
-        : [row.apiKeyEnv, ...saved]
-    }))]
+    const refs = [...new Set(rows.filter(row => row.entry.provider !== 'deepseek-account').flatMap(row =>
+      row.apiKeyEnv === undefined ? [deriveKeyRef(row.entry.provider), ...row.entry.nativeAuth?.env ?? []] : [row.apiKeyEnv]))]
     const credentials: Record<string, CredentialInfo> = {}
     let credentialError: string | null = null
     // credentials.describe accepts at most 64 references per request.
@@ -359,7 +337,6 @@ export class ModelsSettingsStore {
           ...derived === undefined ? {} : { derivedCredential: derived },
           ...credentialError === null ? { credentialChecks: Object.fromEntries(
             (row.apiKeyEnv === undefined ? row.entry.nativeAuth?.env ?? [] : [row.apiKeyEnv])
-              .concat(savedFallbackRefsOf(namespaces.get(row.entry.settingsNs), row.entry.settingsPath, this.schema))
               .flatMap((ref) => {
                 const info = credentials[ref]
                 return info === undefined ? [] : [[ref, info] as const]

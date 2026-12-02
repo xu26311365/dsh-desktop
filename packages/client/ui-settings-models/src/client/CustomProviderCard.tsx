@@ -121,10 +121,6 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
   const [baseURL, setBaseURL] = useState('')
   const [protocol, setProtocol] = useState(protocols[0] ?? '')
   const [keyDraft, setKeyDraft] = useState('')
-  /** Fallback credential values, in rotation order. Each is stored under its
-   *  own derived reference and the profile records the references, so the
-   *  engine can cool whichever one a rate limit hits and walk to the next. */
-  const [fallbackKeys, setFallbackKeys] = useState<string[]>([])
   const [models, setModels] = useState<readonly ModelDraft[]>([])
   const [busy, setBusy] = useState(false)
   const [listBusy, setListBusy] = useState(false)
@@ -185,7 +181,6 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         // key left blank keeps its provider-native auth path (a credential
         // chain, ADC) instead of resolving a reference nothing ever sets.
         ...storesKey ? { apiKeyEnv: keyRef } : {},
-        ...fallbackKeys.length > 0 ? { fallbackApiKeys: fallbackKeys.map((_, i) => deriveKeyRef(route, i + 1)) } : {},
         api: protocol,
         baseURL: normalizedBaseURL,
         models: models.map(model => ({ ...model })),
@@ -211,13 +206,6 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
       const stored = await operations.storeCredential(keyRef, keyValue)
       // The profile landed; saying the key did not is the only honest report,
       // and the retry above now goes straight back to this write.
-      if (stored !== undefined) return stored
-    }
-    for (let i = 0; i < fallbackKeys.length; i++) {
-      const ref = deriveKeyRef(route, i + 1)
-      const value = fallbackKeys[i]
-      if (value === undefined) continue
-      const stored = await operations.storeCredential(ref, value)
       if (stored !== undefined) return stored
     }
     return undefined
@@ -325,42 +313,6 @@ export function CustomProviderCard(props: CustomProviderCardProps): ReactNode {
         {keyFailure === undefined
           ? null
           : <p className={styles[keyMissing && !reported('key') ? 'advancedHint' : 'error']}>{t(keyFailure === 'keyBlank' ? 'keyBlankNew' : keyFailure)}</p>}
-        {/* Fallback keys for the same provider, tried in rotation when the
-            primary is rate-limited. Each is stored under its own derived
-            reference so the engine can cool the one that hit the limit and
-            walk to the next on the retry. */}
-        <div className={styles['fallbackKeys']}>
-          {fallbackKeys.map((value, i) => (
-            <div key={i} className={styles['fallbackKeyRow']}>
-              <ApiKeyInput
-                t={t}
-                value={value}
-                placeholder={t('keyPlaceholder')}
-                aria-label={`${t('fallbackKeys')} ${i + 1}`}
-                invalid={value.length > 0 && apiKeyFailure(value) !== undefined}
-                disabled={disabled}
-                onChange={(event) => {
-                  const next = [...fallbackKeys]
-                  next[i] = event.target.value
-                  setFallbackKeys(next)
-                }}
-              />
-              <button
-                type="button"
-                className={styles['fallbackKeyRemove']}
-                aria-label={t('fallbackKeyRemove')}
-                disabled={disabled}
-                onClick={() => { setFallbackKeys(fallbackKeys.filter((_, j) => j !== i)) }}
-              >×</button>
-            </div>
-          ))}
-          <button
-            type="button"
-            className={styles['fallbackKeyAdd']}
-            disabled={disabled || committed}
-            onClick={() => { setFallbackKeys([...fallbackKeys, '']) }}
-          >+ {t('fallbackKeyAdd')}</button>
-        </div>
       </div>
       <ModelListEditor
         models={models}

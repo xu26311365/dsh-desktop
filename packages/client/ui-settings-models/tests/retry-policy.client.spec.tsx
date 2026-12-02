@@ -67,7 +67,6 @@ function mount(namespace: SettingsNamespaceView, settingsPath: string[] = []) {
     removeCredential: vi.fn(() => Promise.resolve(undefined)),
     writeSettings,
     discoverModels: vi.fn<ModelsOperations['discoverModels']>(() => Promise.resolve({ kind: 'found', models: [] })),
-    getKeyStates: () => Promise.resolve([]),
   }
   const onClose = vi.fn()
   render(<ProviderEditor provider="route" displayName="Route" namespace={namespace} schema={settingsSchema}
