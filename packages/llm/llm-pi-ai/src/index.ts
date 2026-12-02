@@ -83,6 +83,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { launchEnvironmentOf } from '@deepseek-ai/dsh-launch-environment'
 import { normalizeApiKey } from '@deepseek-ai/dsh-credentials'
 import type { ApiKeyRejection } from '@deepseek-ai/dsh-credentials'
+import type { CredentialRef } from '@deepseek-ai/dsh-credentials'
 import { INVALID_CREDENTIAL_CODE, LlmError, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
 import type { AdapterRegistrationHandle, DirectoryRegistrationHandle, LlmConfigurableProvider, LlmKeyStateInfo } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-fs'
@@ -257,19 +258,19 @@ export function apply(ctx: Context, config: Config): void {
     return raw
   })
 
-  const resolveApiKey = async (
-    provider: string,
-    profile: ResolvedPiAiProviderProfile,
-  ): Promise<KeySelection> => {
-    const fallback = profile.fallbackApiKeys ?? []
+    const resolveApiKey = async (
+      provider: string,
+      profile: ResolvedPiAiProviderProfile,
+    ): Promise<KeySelection> => {
+    // A profile that names no credential at all defers to pi-ai's
+    // provider-native discovery: only its fallback pool is rotated. Once it
+    // names one, the primary reference joins the rotation and a miss must
+    // fail loud — handing pi-ai `undefined` would let it pick up an
+    // unrelated ambient key (OPENAI_API_KEY and friends), billing another
+    // tenant for a request the deployment meant to authenticate differently.
     const refs = profile.apiKeyEnv === undefined
-      ? [...fallback]
-      : [profile.apiKeyEnv, ...fallback]
-    // Only a profile that names no credential at all defers to pi-ai's
-    // provider-native discovery. Once one is named, a miss must fail loud:
-    // handing pi-ai `undefined` would let it pick up an unrelated ambient key
-    // (OPENAI_API_KEY and friends), billing another tenant for a request the
-    // deployment meant to authenticate differently.
+      ? [...(profile.fallbackApiKeys ?? [])]
+      : rotationRefs(profile)
     if (refs.length === 0) return { hit: false }
     const credentials = ctx.get('credentials')
     const now = Date.now()
@@ -443,16 +444,43 @@ export function apply(ctx: Context, config: Config): void {
     registeredFacts = facts
   }
   ensureRegistrationFacts()
+  /**
+   * The credential references a provider route rotates over: the primary key
+   * (its named `apiKeyEnv`, or the derived conventional reference the Models
+   * page stores under when the profile leaves `apiKeyEnv` unset) first, then
+   * the fallback pool. A profile naming no reference at all defers to
+   * provider-native discovery and carries no rotation pool.
+   */
+  const rotationRefs = (profile: ResolvedPiAiProviderProfile): readonly CredentialRef[] => {
+    return [profile.apiKeyEnv!, ...(profile.fallbackApiKeys ?? [])]
+  }
+
+  /**
+   * The references a provider's key-state reader reports: the same set the
+   * rotation engine walks. A profile naming no credential defers to
+   * provider-native discovery and carries only its fallback pool; one that
+   * names a reference rotates primary plus fallback.
+   */
+  const keyStateRefs = (profile: ResolvedPiAiProviderProfile): readonly CredentialRef[] =>
+    profile.apiKeyEnv === undefined
+      ? [...(profile.fallbackApiKeys ?? [])]
+      : rotationRefs(profile)
+
   /** Live key-state readers, keyed by provider; kept in sync with the route set. */
   const keyStateDisposers = new Map<string, () => void>()
   const ensureKeyStateProviders = (): void => {
     for (const [provider, profile] of profiles()) {
       if (keyStateDisposers.has(provider)) continue
-      const refs = profile.apiKeyEnv === undefined
-        ? [...(profile.fallbackApiKeys ?? [])]
-        : [profile.apiKeyEnv, ...(profile.fallbackApiKeys ?? [])]
+      const refs = keyStateRefs(profile)
       if (refs.length === 0) continue
-      const dispose = ctx.llm.registerKeyStateProvider(provider, () => keyStatesOf(provider, refs))
+      // The reader re-computes refs on every call so a profile whose fallback
+      // pool changed after registration (a new key stored through the Models
+      // page) is reported without a re-registration.
+      const dispose = ctx.llm.registerKeyStateProvider(provider, () => {
+        const current = profiles().get(provider)
+        const freshRefs = current !== undefined ? keyStateRefs(current) : refs
+        return keyStatesOf(provider, freshRefs)
+      })
       keyStateDisposers.set(provider, dispose)
     }
     for (const [provider, dispose] of keyStateDisposers) {
