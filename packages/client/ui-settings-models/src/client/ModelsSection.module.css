@@ -408,6 +408,26 @@
   white-space: nowrap;
 }
 
+.primaryKeyRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.primaryKeyRow .keyInput {
+  flex: 1;
+  min-width: 0;
+}
+.primaryKeyRow .fallbackKeyState,
+.primaryKeyRow .fallbackKeyDrag {
+  align-self: center;
+}
+.primaryKeyInput {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .fallbackKeyAdd {
   align-self: flex-start;
   padding: 4px 0;
@@ -1511,4 +1531,3 @@ select.input {
     flex-basis: auto;
   }
 }
-
