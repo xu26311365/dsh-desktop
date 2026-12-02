@@ -156,6 +156,16 @@ export interface PiAiAdapterOptions {
    */
   onServerFailure?: (provider: string) => void
   /**
+   * Wait out a live per-route endpoint fuse before sending on the route. The
+   * plugin parks the request for the remaining fuse window (an abort ends the
+   * wait early) instead of throwing: a retry-owner delay longer than the
+   * route's own backoff cap would make the executor give up before the fuse
+   * runs off. Called on the request path only, never for model listing.
+   * @param provider - the route about to be used.
+   * @param signal - aborts the wait early when the owning request dies.
+   */
+  waitEndpointFuse?: (provider: string, signal?: AbortSignal) => Promise<void>
+  /**
    * Observe a successful request on a credential reference: the plugin clears
    * that reference's cooldown, resets its consecutive-429 counter, and moves
    * its last-use epoch so the fair rotation walks to a different key next.
@@ -476,8 +486,15 @@ export class PiAiAdapter extends LlmAdapter {
       model,
       options.reasoningEffort ?? profile.reasoning,
     )
-    const selection = await this.config.resolveApiKey(options.provider, profile)
-    const apiKey = selection.value
+    // A live endpoint fuse parks the request until the route cools off: a
+    // fresh key on the same down endpoint cannot help, and waiting in place
+    // keeps the retry owner's short backoff the only delay it must survive.
+    await this.config.waitEndpointFuse?.(options.provider, options.signal)
+    // F2-B: a rejected key's turn walks the credential pool in place. AUTH is
+    // outside the default retry policy, so without this hand-off a 401/403
+    // can never reach a still-usable sibling reference.
+    let selection = await this.config.resolveApiKey(options.provider, profile)
+    let apiKey = selection.value
 
     const consumer = new AbortController()
     const upstream = options.signal === undefined
@@ -487,115 +504,162 @@ export class PiAiAdapter extends LlmAdapter {
     using watchdog = idleWatchdog(upstream, streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
 
     try {
-      const containsImage = options.messages.some(message => contentHasImage(message.content))
-      if (containsImage && !model.input.includes('image')) {
-        throw new LlmError(`pi-ai model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
-      }
-      const attachments = containsImage ? this.config.resolveAttachments?.() : undefined
-      if (containsImage && attachments === undefined) {
-        throw new LlmError('pi-ai image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
-      }
-      const onReplayDegrade = (reason: string): void => {
-        this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
-      }
-      const prefixDigests: PrefixDigests = new Map()
-      const converted = attachments === undefined
-        ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
-        : await toPiContext({ ...request, signal: watchdog.signal }, {
-          attachments,
-          resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
-          maxRequestImageBytes: profile.maxRequestImageBytes,
-          maxRequestImages: profile.maxRequestImages,
-          imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
-          requestImagePolicy: resolveImageRequestBudget(model, profile),
-        }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
-      const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
-        && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true
-      const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
-        this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
-      })
-      const events = snapshot.models.streamSimple(model, context, {
-        ...profileOptions(profile, reasoning, apiKey),
-        ...options.temperature === undefined ? {} : { temperature: options.temperature },
-        ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
-        ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
-        signal: watchdog.signal,
-        headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
-      })
-      const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
-      let exhausted = false
-      try {
-        while (true) {
-          const result = await watchdog.next(iterator)
-          if (result.done) {
-            exhausted = true
-            return
-          }
-          const chunk = result.value
-          yield chunk
-          // The settle path for in-band terminal failures: pi-ai reports an
-          // upstream rate limit as a terminal stream event, which the
-          // translation turns into a RATE_LIMIT finish chunk. Cooling the
-          // selected key here (synchronously, before the consumer's next
-          // pull) lets the next request's rotation skip it.
-          if (chunk.type === 'finish'
-            && chunk.reason.kind === 'error'
-            && chunk.reason.failure.code === 'RATE_LIMIT'
-            && selection.ref !== undefined) {
-            this.config.onKeyRateLimited?.(options.provider, selection.ref, chunk.reason.failure.providerRetryAfterMs)
-          }
-          if (chunk.type === 'finish'
-            && chunk.reason.kind === 'error'
-            && selection.ref !== undefined
-            && (chunk.reason.failure.code === 'AUTH'
-              || chunk.reason.failure.code === 'INVALID_CREDENTIAL')) {
-            this.config.onKeyAuthFailed?.(options.provider, selection.ref)
-          }
-          if (chunk.type === 'finish'
-            && chunk.reason.kind === 'error'
-            && (chunk.reason.failure.code === 'SERVER'
-              || chunk.reason.failure.code === 'TIMEOUT'
-              || chunk.reason.failure.code === 'TRANSPORT')) {
-            this.config.onServerFailure?.(options.provider)
-          }
-          if (chunk.type === 'finish' && chunk.reason.kind === 'stop') {
-            if (selection.ref !== undefined) {
-              this.config.onKeySucceeded?.(options.provider, selection.ref)
+      for (;;) {
+        const containsImage = options.messages.some(message => contentHasImage(message.content))
+        if (containsImage && !model.input.includes('image')) {
+          throw new LlmError(`pi-ai model "${model.id}" does not support image input`, 'UNSUPPORTED_CONTENT')
+        }
+        const attachments = containsImage ? this.config.resolveAttachments?.() : undefined
+        if (containsImage && attachments === undefined) {
+          throw new LlmError('pi-ai image input requires the durable attachment service', 'UNSUPPORTED_CONTENT')
+        }
+        const onReplayDegrade = (reason: string): void => {
+          this.config.onReplayDegrade?.({ provider: options.provider, model: options.model, reason })
+        }
+        const prefixDigests: PrefixDigests = new Map()
+        const converted = attachments === undefined
+          ? toPiContext(request, undefined, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+          : await toPiContext({ ...request, signal: watchdog.signal }, {
+            attachments,
+            resolveImageAccess: ref => this.config.resolveImageAccess?.(attachments, ref),
+            maxRequestImageBytes: profile.maxRequestImageBytes,
+            maxRequestImages: profile.maxRequestImages,
+            imageOffloadCountQuantum: profile.imageOffloadCountQuantum,
+            requestImagePolicy: resolveImageRequestBudget(model, profile),
+          }, onReplayDegrade, updates.systemPromptUpdate === 'in-history', prefixDigests)
+        const manualThinking = model.reasoning && reasoning !== undefined && reasoning !== 'off'
+          && (model as Model<'anthropic-messages'>).compat?.forceAdaptiveThinking !== true
+        const { context, digest } = bindThinkingToPrefix(converted, model.api, prefixDigests, manualThinking, (count) => {
+          this.config.onThinkingOmitted?.({ provider: options.provider, model: options.model, count })
+        })
+        const events = snapshot.models.streamSimple(model, context, {
+          ...profileOptions(profile, reasoning, apiKey),
+          ...options.temperature === undefined ? {} : { temperature: options.temperature },
+          ...options.maxTokens === undefined ? {} : { maxTokens: options.maxTokens },
+          ...options.sessionId === undefined ? {} : { sessionId: String(options.sessionId) },
+          signal: watchdog.signal,
+          headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
+        })
+        const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
+        // The terminal pair (usage + finish) is held back until the settle
+        // decision: a rejected key's terminal must not reach the consumer when
+        // the turn is replayed under a sibling reference.
+        let pendingUsage: StreamChunk | undefined
+        let pendingFinish: StreamChunk | undefined
+        let contentYielded = false
+        let walkToNextKey = false
+        let exhausted = false
+        try {
+          while (true) {
+            const result = await watchdog.next(iterator)
+            if (result.done) {
+              exhausted = true
+              break
             }
+            const chunk = result.value
+            if (chunk.type === 'usage') {
+              pendingUsage = chunk
+              continue
+            }
+            if (chunk.type === 'finish') {
+              // The settle path for in-band terminal failures: pi-ai reports an
+              // upstream rate limit as a terminal stream event, which the
+              // translation turns into a RATE_LIMIT finish chunk. Cooling the
+              // selected key here (synchronously, before the consumer's next
+              // pull) lets the next request's rotation skip it.
+              // A terminal QUOTA failure is treated as a key-level backoff too:
+              // the key has burned its allowance, so the rotation cools it under
+              // the same capped ladder and skips it on the next request rather
+              // than pinning the pool to an exhausted reference.
+              if (chunk.reason.kind === 'error'
+                && selection.ref !== undefined
+                && (chunk.reason.failure.code === 'RATE_LIMIT'
+                  || chunk.reason.failure.code === 'QUOTA')) {
+                this.config.onKeyRateLimited?.(options.provider, selection.ref, chunk.reason.failure.providerRetryAfterMs)
+              }
+              if (chunk.reason.kind === 'error'
+                && selection.ref !== undefined
+                && (chunk.reason.failure.code === 'AUTH'
+                  || chunk.reason.failure.code === 'INVALID_CREDENTIAL')) {
+                // A rejected key is excluded for the rest of the process. When
+                // no content has reached the consumer, the turn is replayed in
+                // place under the next usable reference instead of surfacing
+                // the 401: AUTH is outside the default retry policy, so without
+                // this hand-off a rejected key can never reach a sibling.
+                this.config.onKeyAuthFailed?.(options.provider, selection.ref)
+                if (!contentYielded && options.signal?.aborted !== true) {
+                  try {
+                    // The rejected key's turn walks the pool in place. When the
+                    // pool has no landing reference, the re-resolve throws and
+                    // the original 401 finish chunk — the faithful upstream
+                    // diagnosis — is surfaced below instead of the rotation's
+                    // empty-pool error.
+                    const next = await this.config.resolveApiKey(options.provider, profile)
+                    selection = next
+                    apiKey = next.value
+                    walkToNextKey = true
+                  } catch {
+                    // No usable sibling: keep the rejected key's own terminal.
+                  }
+                }
+              }
+              if (chunk.reason.kind === 'error'
+                && (chunk.reason.failure.code === 'SERVER'
+                  || chunk.reason.failure.code === 'TIMEOUT'
+                  || chunk.reason.failure.code === 'TRANSPORT')) {
+                this.config.onServerFailure?.(options.provider)
+              }
+              if (chunk.reason.kind === 'stop') {
+                if (selection.ref !== undefined) {
+                  this.config.onKeySucceeded?.(options.provider, selection.ref)
+                }
+              }
+              pendingFinish = chunk
+              continue
+            }
+            contentYielded = true
+            yield chunk
+          }
+        } finally {
+          if (!exhausted && !walkToNextKey) {
+            consumer.abort('pi-ai stream consumer stopped')
+            // A demand the deadline abandoned can stay pending forever, and this
+            // generator queues its return behind it; the abort above owns SDK termination.
+            /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned stream. */
+            void iterator.return(undefined).catch(() => {})
           }
         }
-      } finally {
-        if (!exhausted) {
-          consumer.abort('pi-ai stream consumer stopped')
-          // A demand the deadline abandoned can stay pending forever, and this
-          // generator queues its return behind it; the abort above owns SDK termination.
-          /* v8 ignore next -- the detached drain only rejects while unwinding an abandoned stream. */
-          void iterator.return(undefined).catch(() => {})
-        }
+        if (walkToNextKey) continue
+        if (pendingUsage !== undefined) yield pendingUsage
+        if (pendingFinish !== undefined) yield pendingFinish
+        return
       }
     } catch (error: unknown) {
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
         throw new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', { cause: error })
       }
-        if (options.signal?.aborted) {
-          throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
-        }
-        // pi-ai delivers an upstream rate limit in-band as a terminal stream
-        // error event, which the stream translation maps to a RATE_LIMIT
-        // finish chunk rather than a thrown LlmError; the settle path above
-        // observes that chunk and cools the selected reference. The thrown
-        // path covers adapter-level rejections that escape pi-ai.
-        if (selection.ref !== undefined && error instanceof LlmError && error.code === 'RATE_LIMIT') {
-          this.config.onKeyRateLimited?.(options.provider, selection.ref, error.failure.providerRetryAfterMs)
-        }
-        if (selection.ref !== undefined && error instanceof LlmError
-          && (error.code === 'AUTH' || error.code === 'INVALID_CREDENTIAL')) {
-          this.config.onKeyAuthFailed?.(options.provider, selection.ref)
-        }
-        if (error instanceof LlmError && error.code === 'SERVER') {
-          this.config.onServerFailure?.(options.provider)
-        }
-        throw error
+      if (options.signal?.aborted) {
+        throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
+      }
+      // pi-ai delivers an upstream rate limit in-band as a terminal stream
+      // error event, which the stream translation maps to a RATE_LIMIT
+      // finish chunk rather than a thrown LlmError; the settle path above
+      // observes that chunk and cools the selected reference. The thrown
+      // path covers adapter-level rejections that escape pi-ai. QUOTA
+      // (an exhausted allowance, not a first-party ACCOUNT_QUOTA balance)
+      // takes the same cooling path so rotation moves past the key.
+      if (selection.ref !== undefined && error instanceof LlmError
+        && (error.code === 'RATE_LIMIT' || error.code === 'QUOTA')) {
+        this.config.onKeyRateLimited?.(options.provider, selection.ref, error.failure.providerRetryAfterMs)
+      }
+      if (selection.ref !== undefined && error instanceof LlmError
+        && (error.code === 'AUTH' || error.code === 'INVALID_CREDENTIAL')) {
+        this.config.onKeyAuthFailed?.(options.provider, selection.ref)
+      }
+      if (error instanceof LlmError && error.code === 'SERVER') {
+        this.config.onServerFailure?.(options.provider)
+      }
+      throw error
     } finally {
       consumer.abort('pi-ai stream consumer stopped')
     }
