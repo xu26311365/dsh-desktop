@@ -354,7 +354,7 @@ describe('retry policy fields', () => {
     const field = screen.getByLabelText(en.keyStateTimezone)
     expect(screen.getByText(en.keyStateTimezoneHint)).toBeTruthy()
     expect(field.getAttribute('list')).toBe('key-state-timezone-options')
-    const presets = document.getElementById('key-state-timezone-options')
+    const presets = document.getElementById('key-state-timezone-options') as HTMLDataListElement | null
     expect(Array.from(presets?.options ?? []).map(option => option.value)).toContain('Asia/Shanghai')
     fireEvent.change(field, { target: { value: 'Asia/Shanghai' } })
     fireEvent.click(apply())
