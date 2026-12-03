@@ -16,6 +16,10 @@
   - 每 provider 可配 `keyStateTimezone`（模型设置 pi-ai 卡内控件，精选高频预设 + 自定义输入）：锁定服务商报时刻的时区，留空按 UTC 解读；无效 IANA 时区名在写时即拒。
   - 修复 ab89ea59 存量的 keyPrimary/keyRequests locale 缺键（CI client tsc 门禁 429 时区改动前即红）。
 - **密钥轮换生态全链路审计**（第六/九/十轮只读审计结案）: resolveApiKey 组合态 / QUOTA settle 双点 / endpointFuses 读写对称 / reference-updated 清排除联动 / reader 幂等去重 / 持久化竞态自愈 / credentials-local 写路径 / keyStateReaders 生命周期 / 401 walk in-flight 边界 —— 全部无新缺陷。
+- **请求身份（UA 设置）分组框 + 可编辑下拉重设计**（packages/client/ui-settings-models）:
+  - 修复 6a3885ed 恢复远端树时整块抹掉的 requestIdentity 样式（字体回落默认 16px、预设按钮变浏览器原生样式）。
+  - 预设 chip 的 querySelector 按本地化文案找 input 的脆弱写法改为 input + datalist 可编辑下拉（对齐同文件时区控件范式，任意 RFC 9110 合法值可手输，locale 改动不再碎）。
+  - 整块收进 provider 行同款卡片分组框（--dsw-alias-* token，行节奏与 rowCard 一致），标题 13px / 说明 12px 回落原设计。
 
 ## 累计改动（自上游基线 841f76d3，含 0.2.3-alpha.3 已交付项）
 

@@ -1438,3 +1438,113 @@ select.input {
   min-width: 0;
   position: relative;
 }
+
+/* Request Identity block: the deployment-level User-Agent override under the
+   provider rows. The group sits in the same card material as a provider row
+   so it reads as a settings group, not as a fourth provider. */
+.requestIdentity {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.requestIdentityHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 28px;
+}
+
+.requestIdentityTitle {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.requestIdentityActive {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* The grouped field card: the provider row's frame material. */
+.requestIdentityFieldset {
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-settings-card-fill);
+  border-radius: var(--dsw-radius-xl);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.requestIdentityText {
+  min-width: 0;
+}
+
+.requestIdentityLabel {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.requestIdentityDescription {
+  margin-top: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.requestIdentityError {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.requestIdentityControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 320px;
+  min-width: 0;
+}
+
+/* The quick-pick field: the page input's rhythm, editable through its
+   datalist. */
+.requestIdentityInput {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+
+.requestIdentityInput:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.requestIdentityInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+@media (max-width: 767px) {
+  .requestIdentityControls {
+    flex: 1 1 auto;
+  }
+}
