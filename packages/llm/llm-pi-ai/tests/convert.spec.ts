@@ -8,7 +8,7 @@ import { transformMessages } from '@earendil-works/pi-ai/api/transform-messages'
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all'
 import { toPiContext } from '../src/context.ts'
 import { toPiReplayState } from '../src/replay.ts'
-import { mapStopReason, mapUsage, toStreamChunks } from '../src/stream.ts'
+import { mapStopReason, mapUsage, retryAfterFromText, toStreamChunks } from '../src/stream.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 function usage(input = 0, output = 0, cacheRead = 0, cacheWrite = 0): Usage {
@@ -1026,6 +1026,75 @@ describe('toStreamChunks edge branches', () => {
     expect(chunks[1]).toEqual({ type: 'tool-call-delta', index: 0, id: 'x', argumentsDelta: '{}' })
   })
 })
+
+describe('retryAfterFromText', () => {
+  // The Agnes 429 body: a clock time plus a relative window phrase in the
+  // same message; the clock form must win.
+  const clockBody = '429 {"message":"You are limited to 1 request every 5 minutes. Try again after 10:10:10"}'
+
+  it('grounds a clock hint on the configured zone within a day', () => {
+    for (const zone of ['UTC', 'Asia/Shanghai', 'Europe/Berlin', 'America/New_York']) {
+      const result = retryAfterFromText(clockBody, zone)
+      expect(result, zone).toBeTypeOf('number')
+      expect(result as number).toBeGreaterThan(0)
+      expect(result as number).toBeLessThanOrEqual(86_400_000)
+    }
+  })
+
+  it('prefers the clock hint over a relative window in the same body', () => {
+    // If the relative form ("every 5 minutes") had won, the result would be the
+    // flat 300000; the zone-grounded clock delta is what must come back. The
+    // helper and the function each snapshot Date.now() on their own line, so
+    // the two deltas can drift by a millisecond.
+    const expected = nextUtcWallClock(10, 10, 10)
+    const result = retryAfterFromText(clockBody, 'UTC') as number
+    expect(Math.abs(result - expected)).toBeLessThanOrEqual(2)
+  })
+
+  it('reads a relative hint when no clock time is present', () => {
+    expect(retryAfterFromText('rate limited; you may retry every 5 minutes')).toEqual(300_000)
+    expect(retryAfterFromText('rate limited; you may retry every 90 seconds')).toEqual(90_000)
+    expect(retryAfterFromText('rate limited; you may retry every 2 hours')).toEqual(7_200_000)
+    expect(retryAfterFromText('rate limited; retry in 90 seconds')).toEqual(undefined)
+  })
+
+  it('drops hints that cannot be grounded or are absent', () => {
+    expect(retryAfterFromText('429 rate limited', 'UTC')).toEqual(undefined)
+    expect(retryAfterFromText(clockBody, 'Not/AZone')).toEqual(undefined)
+    // A named but ungroundable zone falls back: the UTC fast path is the
+    // reader's behavior for the "UTC" alias itself. Same sub-millisecond
+    // drift tolerance as the preference test above.
+    const expected = nextUtcWallClock(23, 59, 59)
+    const result = retryAfterFromText('Try again after 23:59:59', 'UTC') as number
+    expect(Math.abs(result - expected)).toBeLessThanOrEqual(2)
+  })
+
+  it('passes a grounded recovery time through mapStopReason as providerRetryAfterMs', () => {
+    const reason = mapStopReason(assistant({ stopReason: 'error', errorMessage: clockBody }), undefined, 'Asia/Shanghai')
+    expect(reason.kind).toBe('error')
+    const failure = (reason as { kind: 'error'; failure: { code: string; providerRetryAfterMs?: number } }).failure
+    expect(failure.code).toBe('RATE_LIMIT')
+    expect(failure.providerRetryAfterMs as number).toBeGreaterThan(0)
+    expect(failure.providerRetryAfterMs as number).toBeLessThanOrEqual(86_400_000)
+  })
+
+  it('leaves providerRetryAfterMs off a 429 whose body carries no hint', () => {
+    const reason = mapStopReason(assistant({ stopReason: 'error', errorMessage: '429 Too Many Requests: slow down' }))
+    expect(reason.kind).toBe('error')
+    const failure = (reason as { kind: 'error'; failure: { code: string; providerRetryAfterMs?: number } }).failure
+    expect(failure.code).toBe('RATE_LIMIT')
+    expect(failure.providerRetryAfterMs).toEqual(undefined)
+  })
+})
+
+/** The delta from now to the next occurrence of a fixed UTC wall-clock time, mirroring the reader's UTC fast path. */
+function nextUtcWallClock(hour: number, minute: number, second: number): number {
+  const now = Date.now()
+  const today = new Date(now)
+  let target = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), hour, minute, second)
+  if (target - now <= 0) target += 86_400_000
+  return target - now
+}
 
 describe('toStreamChunks defensive branches', () => {
   it('tolerates a toolcall_delta with no preceding toolcall_start', async () => {

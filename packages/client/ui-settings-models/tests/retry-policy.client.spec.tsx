@@ -53,7 +53,7 @@ function piAiNamespace(): SettingsNamespaceView {
   const providers = { openai: { apiKeyEnv: 'OPENAI_API_KEY' } }
   return {
     ns: 'llm-pi-ai',
-    schema: json(Schema.object({ providers: Schema.dict(Schema.object({ apiKeyEnv: Schema.string(), retryPolicy: RetryPolicy })) })),
+    schema: json(Schema.object({ providers: Schema.dict(Schema.object({ apiKeyEnv: Schema.string(), retryPolicy: RetryPolicy, keyStateTimezone: Schema.string() })) })),
     value: { providers }, user: { providers },
     autoGenerate: true, applies: 'live', secrets: [], revision: 0,
   }
@@ -347,6 +347,38 @@ describe('retry policy fields', () => {
     expect(writeSettings.mock.calls[0]?.[1]).toEqual([
       { op: 'set', path: ['providers', 'openai', 'retryPolicy', 'mode'], value: 'always' },
     ])
+  })
+
+  it('grounds a 429 recovery hint with a per-route time zone on the pi-ai card', async () => {
+    const { writeSettings } = setup(piAiNamespace(), ['providers', 'openai'])
+    const field = screen.getByLabelText(en.keyStateTimezone)
+    expect(screen.getByText(en.keyStateTimezoneHint)).toBeTruthy()
+    expect(field.getAttribute('list')).toBe('key-state-timezone-options')
+    const presets = document.getElementById('key-state-timezone-options')
+    expect(Array.from(presets?.options ?? []).map(option => option.value)).toContain('Asia/Shanghai')
+    fireEvent.change(field, { target: { value: 'Asia/Shanghai' } })
+    fireEvent.click(apply())
+    await waitFor(() => { expect(writeSettings).toHaveBeenCalled() })
+    expect(writeSettings.mock.calls.at(-1)?.[1]).toEqual([
+      { op: 'set', path: ['providers', 'openai', 'keyStateTimezone'], value: 'Asia/Shanghai' },
+    ])
+  })
+
+  it('refuses a time zone the engine cannot ground, on the field and at apply', async () => {
+    const { writeSettings } = setup(piAiNamespace(), ['providers', 'openai'])
+    const field = screen.getByLabelText(en.keyStateTimezone)
+    fireEvent.change(field, { target: { value: 'Mars/Olympus' } })
+    expect(screen.getByText(en.keyStateTimezoneInvalid)).toBeTruthy()
+    expect(field.getAttribute('aria-invalid')).toBe('true')
+    fireEvent.click(apply())
+    expect(writeSettings).not.toHaveBeenCalled()
+    fireEvent.change(field, { target: { value: '' } })
+    expect(screen.getByText(en.keyStateTimezoneHint)).toBeTruthy()
+  })
+
+  it('offers no time zone field on the deepseek card', () => {
+    setup(deepSeekNamespace())
+    expect(screen.queryByRole('textbox', { name: en.keyStateTimezone })).toBeNull()
   })
 
   it('builds modes and fields from the schema the namespace publishes', async () => {

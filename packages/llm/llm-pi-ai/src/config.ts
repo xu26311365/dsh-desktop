@@ -218,6 +218,13 @@ export interface PiAiProviderProfile {
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
+  /**
+   * IANA time zone the route's provider reports 429 recovery times in, used
+   * to interpret a body hint such as "Try again after 10:10:10". Omission
+   * (or "UTC") reads the clock in UTC; a hint the chosen zone cannot ground
+   * within the next 24 hours is dropped in favor of the default base.
+   */
+  keyStateTimezone?: string
 }
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
@@ -407,6 +414,7 @@ const profile = z.object({
   requestImageMaxDimension: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   requestImageMaxBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   retryPolicy: RetryPolicySchema,
+  keyStateTimezone: z.string(),
 })
 
 /** Runtime schema for {@link Config}. */
@@ -554,6 +562,18 @@ export function resolveProfiles(
       const value = source[field]
       if (value !== undefined && (!Number.isSafeInteger(value) || value <= 0)) {
         throw new Error(`llm-pi-ai: provider "${provider}" ${field} must be a positive safe integer`)
+      }
+    }
+    // A recovery-time hint is only meaningful against the zone the provider
+    // actually reports it in; a name Intl cannot ground is refused at write
+    // time so a stored profile can never silently mis-read a 429.
+    if (source.keyStateTimezone !== undefined && source.keyStateTimezone.length > 0) {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: source.keyStateTimezone })
+      } catch {
+        throw new Error(
+          `llm-pi-ai: provider "${provider}" keyStateTimezone "${source.keyStateTimezone}" is not a valid IANA time zone`,
+        )
       }
     }
     // Detached from the configuration object because pi-ai types `Model.input`

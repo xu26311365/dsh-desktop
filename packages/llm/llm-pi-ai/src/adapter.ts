@@ -540,7 +540,7 @@ export class PiAiAdapter extends LlmAdapter {
           signal: watchdog.signal,
           headers: requestHeaders(profile.headers, options, model.baseUrl, this.config.prepareHeaders),
         })
-        const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest)[Symbol.asyncIterator]()
+        const iterator = toStreamChunks(events, model.contextWindow, options.signal, model.id, digest, profile.keyStateTimezone)[Symbol.asyncIterator]()
         // The terminal pair (usage + finish) is held back until the settle
         // decision: a rejected key's terminal must not reach the consumer when
         // the turn is replayed under a sibling reference.

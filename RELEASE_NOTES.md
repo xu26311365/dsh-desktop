@@ -11,6 +11,10 @@
   - 主密钥 badge（ProviderEditor）: 8 语言 `keyPrimaryBadge` 标签 + 行样式 + 垂直居中 + 冷却倒计时 live 刷新。
   - fallback-key 行: 拖拽手柄 + 行内状态圆点 + live 冷却倒计时；key-state refs 每次 reader 调用 live 重算（provider 热更新后 badge 读最新 ref 集合，无 stale）。
   - fallback-key 池上限解除（unbounded）。
+- **429 限流恢复时刻提示落地冷却**（packages/llm/llm-pi-ai + packages/client/ui-settings-models）:
+  - 引擎解析 429 响应体里的恢复时刻（"Try again after 10:10:10" 时钟式 / "every 5 minutes" 窗口式）写入密钥轮换冷却，替代默认 60s 起步翻倍策略（上限 24h）。
+  - 每 provider 可配 `keyStateTimezone`（模型设置 pi-ai 卡内控件，精选高频预设 + 自定义输入）：锁定服务商报时刻的时区，留空按 UTC 解读；无效 IANA 时区名在写时即拒。
+  - 修复 ab89ea59 存量的 keyPrimary/keyRequests locale 缺键（CI client tsc 门禁 429 时区改动前即红）。
 - **密钥轮换生态全链路审计**（第六/九/十轮只读审计结案）: resolveApiKey 组合态 / QUOTA settle 双点 / endpointFuses 读写对称 / reference-updated 清排除联动 / reader 幂等去重 / 持久化竞态自愈 / credentials-local 写路径 / keyStateReaders 生命周期 / 401 walk in-flight 边界 —— 全部无新缺陷。
 
 ## 累计改动（自上游基线 841f76d3，含 0.2.3-alpha.3 已交付项）

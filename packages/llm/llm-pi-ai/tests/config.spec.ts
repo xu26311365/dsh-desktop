@@ -155,3 +155,20 @@ it('refuses a separate pi soft target at the configuration boundary', () => {
   expect(() => { assertServiceable(routeWith({ imageTargetBytes: 1024 })() as Options) })
     .toThrow(/imageTargetBytes is not configurable/)
 })
+
+describe('key state timezone', () => {
+  it('carries a valid IANA zone through to the resolved profile', () => {
+    const materialized = routeWith({ keyStateTimezone: 'Asia/Shanghai' })() as Options
+    expect(resolveProfiles(materialized.providers).get('acme-gateway')?.keyStateTimezone).toBe('Asia/Shanghai')
+  })
+
+  it('refuses a zone name Intl cannot ground at the configuration boundary', () => {
+    expect(() => { assertServiceable(routeWith({ keyStateTimezone: 'Mars/Olympus' })() as Options) })
+      .toThrow(/keyStateTimezone "Mars\/Olympus" is not a valid IANA time zone/)
+  })
+
+  it('leaves the field unset when the route names no zone', () => {
+    const materialized = routeWith({})() as Options
+    expect(resolveProfiles(materialized.providers).get('acme-gateway')?.keyStateTimezone).toBeUndefined()
+  })
+})

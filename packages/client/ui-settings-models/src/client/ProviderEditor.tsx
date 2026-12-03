@@ -56,6 +56,24 @@ import styles from './ModelsSection.module.css'
 type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
 
 /**
+ * Curated IANA zones for the 429 recovery-time zone field. The list is a
+ * quick-pick datalist, not a closed set: any IANA name the provider actually
+ * reports in is typed free beside it. UTC is listed first because an unset
+ * field reads the hint as UTC.
+ */
+const TIMEZONE_PRESETS = [
+  'UTC',
+  'Asia/Shanghai',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Asia/Kolkata',
+  'Europe/London',
+  'Europe/Berlin',
+  'America/New_York',
+  'America/Los_Angeles',
+] as const
+
+/**
  * The 🟢/🟡/🔴 status dot plus an optional cooldown countdown for one
  * credential reference, shared by the primary key row and the fallback
  * pool. A reference the engine has not yet reported (a freshly added
@@ -215,6 +233,16 @@ interface FallbackSlot {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A zone name only if `Intl` can actually ground it — the engine's write-time check, mirrored client-side. */
+function isIanaTimeZoneName(name: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: name })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -482,6 +510,13 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const retryFailure = retryNode === undefined || retryDefaults === undefined || props.credentialOnly === true
     ? undefined
     : retryPolicyFailure(schema, retryNode, schema.getPath(draft, ['retryPolicy']), retryDefaults, t)
+  // A zone name the engine can ground, or the mirror of the engine's write-time
+  // refusal; only the pi-ai layout carries the field.
+  const keyStateTimezoneText = layout === 'pi-ai' ? stringAt(draft, 'keyStateTimezone') ?? '' : ''
+  const keyStateTimezoneFailure = keyStateTimezoneText.length > 0
+    && !isIanaTimeZoneName(keyStateTimezoneText)
+    ? 'keyStateTimezoneInvalid' as const
+    : undefined
   const keyFailure = apiKeyFailure(keyText)
   // What a probe or a write must carry: the typed key with paste whitespace
   // removed. A blank field yields an empty string, which both call sites read
@@ -977,6 +1012,32 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                       }}
                     />
                   )}
+                {/* The 429 recovery-time zone: the provider's clock time in a
+                    rate-limit body ("Try again after 10:10:10") is grounded
+                    here into the key-rotation cooldown. Presets plus a free
+                    IANA name; empty reads the hint as UTC. */}
+                {family === 'pi-ai' ? (
+                  <div className={styles['field']}>
+                    <span className={styles['fieldLabel']}>{t('keyStateTimezone')}</span>
+                    <input
+                      className={styles['input']}
+                      type="text"
+                      value={keyStateTimezoneText}
+                      placeholder={t('keyStateTimezonePlaceholder')}
+                      list="key-state-timezone-options"
+                      aria-label={t('keyStateTimezone')}
+                      aria-invalid={keyStateTimezoneFailure !== undefined}
+                      disabled={disabled}
+                      onChange={(event) => { setField('keyStateTimezone', event.target.value) }}
+                    />
+                    <datalist id="key-state-timezone-options">
+                      {TIMEZONE_PRESETS.map(zone => <option key={zone} value={zone} />)}
+                    </datalist>
+                    {keyStateTimezoneFailure !== undefined
+                      ? <p className={styles['error']}>{t(keyStateTimezoneFailure)}</p>
+                      : <p className={styles['advancedHint']}>{t('keyStateTimezoneHint')}</p>}
+                  </div>
+                ) : null}
               </FoldSection>
             </>
           )}
@@ -1011,9 +1072,10 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         onCancel={() => { props.onClose(false) }}
         onSubmit={() => {
           if ((props.credentialOnly !== true && modelFailure !== undefined)
-            || retryFailure !== undefined || shownKeyFailure !== undefined) {
+            || retryFailure !== undefined || shownKeyFailure !== undefined
+            || keyStateTimezoneFailure !== undefined) {
             // The retry fields sit in a fold that may be closed; the model list unfolds its own rows.
-            if (retryFailure !== undefined) setCustomizedOpen(true)
+            if (retryFailure !== undefined || keyStateTimezoneFailure !== undefined) setCustomizedOpen(true)
             setRefused({ attempt: refused.attempt + 1, keyMissing: protocolKeyMissing })
             return
           }
