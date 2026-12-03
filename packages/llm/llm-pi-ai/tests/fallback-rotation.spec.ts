@@ -99,6 +99,9 @@ describe('fallback API key rotation after a rate limit', () => {
     const secondUntil = providerKeyCooldownUntil('exp-test', 'K1')
     // Each window is one base plus the bounded jitter, never a compounding
     // multiple: both windows stay inside the same ceiling.
+    if (firstUntil === undefined || secondUntil === undefined) {
+      throw new Error('expected live cooldown windows on both hits')
+    }
     for (const until of [firstUntil, secondUntil]) {
       expect(until - Date.now()).toBeLessThanOrEqual(60_000 + 5_000)
     }
