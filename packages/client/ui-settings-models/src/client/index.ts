@@ -100,12 +100,34 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
   // Registration-time text (the nav label thunk) and the inject faces share
   // one bound translate; copy freshness rides the locale revision.
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
+  // Pushed key-state rotation signal: a counter bumped by the remote
+  // `llm/key-state-updated` event. The editor's KeyStateBadge re-reads its
+  // key states when the counter changes, so a cooldown / exclusion /
+  // rotation step renders without a page reload.
+  const keyStateSignal: import('./ProviderEditor.tsx').KeyStateSignal = (() => {
+    let version = 0
+    const listeners = new Set<() => void>()
+    return {
+      subscribe(fn: () => void): () => void {
+        listeners.add(fn)
+        return () => { listeners.delete(fn) }
+      },
+      getSnapshot(): number {
+        return version
+      },
+      bump(): void {
+        version++
+        listeners.forEach(fn => fn())
+      },
+    }
+  })()
   const injected = (): ModelsSectionInjected => ({
     controller,
     hooks: { snapshot: controller.store },
     operations,
     schema,
     t,
+    keyStateSignal,
   })
   const deepSeekOnboardingInjected = (): DeepSeekOnboardingInjected => ({
     track: (name, attributes) => ctx.get('productAnalytics')?.track(name, attributes),
@@ -152,6 +174,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
       ctx.remote.$on('credentials/record-updated', refreshModels),
       ctx.remote.$on('credentials/reference-updated', refreshModels),
       ctx.remote.$on('llm/adapters-updated', refreshModels),
+      ctx.remote.$on('llm/key-state-updated', () => { refreshModels(); keyStateSignal.bump() }),
       ctx.on('connection/reset', refreshModels),
     ]
     return () => {

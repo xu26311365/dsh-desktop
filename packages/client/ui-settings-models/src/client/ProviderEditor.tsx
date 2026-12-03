@@ -63,6 +63,18 @@ type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
  * no dot — it is not tracked until its first request settles.
  */
 type T = (key: keyof typeof en) => string
+/**
+ * Pushed key-state rotation signal. The llm adapter emits `llm/key-state-updated`
+ * on every cool / markUsed / exclude; a counter bumped by that event lets the
+ * editor re-read the per-key states without waiting for a page reload. The
+ * external store is a plain number so no re-render happens when it is 0.
+ */
+export interface KeyStateSignal {
+  readonly subscribe: (listener: () => void) => () => void
+  readonly getSnapshot: () => number
+  readonly bump: () => void
+}
+
 function KeyStateBadge(
   state: LlmKeyStateInfo | undefined,
   cooldownLabel: string | undefined,
@@ -174,6 +186,12 @@ export interface ProviderEditorProps {
    * still.
    */
   onBusyChange?: (busy: boolean) => void
+  /**
+   * Pushed signal bumped by the `llm/key-state-updated` remote event. When
+   * present and its version changes, the editor re-reads its key states so
+   * a cooldown / exclusion / rotation step renders without a page reload.
+   */
+  keyStateSignal?: KeyStateSignal
 }
 
 /** A user-section subtree as a plain draft object (absent → empty). */
@@ -323,6 +341,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     void loadKeyStates().catch(() => { if (!disposed) { setKeyStates([]); setKeyStatesAt(Date.now()) } })
     return () => { disposed = true }
   }, [loadKeyStates])
+  // The pushed key-state signal re-reads the rotation state on every engine
+  // cool / markUsed / exclude step, so the badge's status dot and the
+  // rotation order render without a page reload. The signal is a plain
+  // counter bumped by the remote event; subscribing to it triggers a re-read
+  // whenever its version changes. No render happens while the signal is
+  // idle (same counter value → same effect deps).
+  useEffect(() => {
+    if (props.keyStateSignal === undefined) return
+    return props.keyStateSignal.subscribe(() => {
+      void loadKeyStates().catch(() => {})
+    })
+  }, [props.keyStateSignal, loadKeyStates])
   // A per-second tick while any ref is cooling, so the countdown label decrements. It also
   // re-reads the states when the earliest cooldown elapses, so a finished key turns green
   // without the page having to be touched.
