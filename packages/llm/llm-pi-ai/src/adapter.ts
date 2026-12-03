@@ -167,12 +167,24 @@ export interface PiAiAdapterOptions {
   waitEndpointFuse?: (provider: string, signal?: AbortSignal) => Promise<void>
   /**
    * Observe a successful request on a credential reference: the plugin clears
-   * that reference's cooldown, resets its consecutive-429 counter, and moves
-   * its last-use epoch so the fair rotation walks to a different key next.
+   * that reference's cooldown and moves its last-use epoch so the fair
+   * rotation walks to a different key next.
    * @param provider - the route the request succeeded on.
    * @param ref - the credential reference that carried the successful request.
    */
-  onKeySucceeded?: (provider: string, ref: string) => void
+   onKeySucceeded?: (provider: string, ref: string) => void
+  /**
+   * Report whether a credential reference of a route is currently usable by
+   * the rotation: neither permanently excluded (an auth failure this process)
+   * nor inside its 429/quota cooldown window. The in-place walk of a cooled
+   * turn uses it to tell a landing reference from the pool being drained: a
+   * fully-cooled pool re-resolves onto a cooled reference by design (the
+   * strict-order fallback), and walking onto it would only repeat the 429.
+   * @param provider - the route the reference belongs to.
+   * @param ref - the credential reference to check.
+   * @returns whether the rotation may land on the reference today.
+   */
+  credentialUsable?: (provider: string, ref: string) => boolean
   /** Resolve the optional durable attachment service at request time. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -567,16 +579,42 @@ export class PiAiAdapter extends LlmAdapter {
               // translation turns into a RATE_LIMIT finish chunk. Cooling the
               // selected key here (synchronously, before the consumer's next
               // pull) lets the next request's rotation skip it.
-              // A terminal QUOTA failure is treated as a key-level backoff too:
-              // the key has burned its allowance, so the rotation cools it under
-              // the same capped ladder and skips it on the next request rather
-              // than pinning the pool to an exhausted reference.
-              if (chunk.reason.kind === 'error'
-                && selection.ref !== undefined
-                && (chunk.reason.failure.code === 'RATE_LIMIT'
-                  || chunk.reason.failure.code === 'QUOTA')) {
-                this.config.onKeyRateLimited?.(options.provider, selection.ref, chunk.reason.failure.providerRetryAfterMs)
-              }
+               // A terminal QUOTA failure is treated as a key-level cooldown
+               // too: the key has burned its allowance, so the rotation cools
+               // it and skips it on the next request rather than pinning the
+               // pool to an exhausted reference.
+               if (chunk.reason.kind === 'error'
+                 && selection.ref !== undefined
+                 && (chunk.reason.failure.code === 'RATE_LIMIT'
+                   || chunk.reason.failure.code === 'QUOTA')) {
+                 this.config.onKeyRateLimited?.(options.provider, selection.ref, chunk.reason.failure.providerRetryAfterMs)
+                  // A cooled key's turn walks the pool in place, like a
+                  // rejected key's: with no content out to the consumer yet,
+                  // the re-resolve skips the just-cooled reference and lands
+                  // on the next usable one, so the turn continues under a
+                  // sibling instead of the retry owner waiting out (or giving
+                  // up on) the provider's recovery hint. A landing must be a
+                  // reference usable right now: a fully-cooled pool
+                  // re-resolves onto a cooled reference by design (the
+                  // strict-order fallback), and re-tripping it would only
+                  // stack another 429. When nothing usable remains, the
+                  // faithful 429/QUOTA finish chunk is kept below for the
+                  // retry owner.
+                  if (!contentYielded && options.signal?.aborted !== true) {
+                    try {
+                      const next = await this.config.resolveApiKey(options.provider, profile)
+                      if (next.ref !== selection.ref
+                        && (next.ref === undefined || this.config.credentialUsable === undefined
+                          || this.config.credentialUsable(options.provider, next.ref))) {
+                        selection = next
+                        apiKey = next.value
+                        walkToNextKey = true
+                      }
+                    } catch {
+                      // No usable sibling: keep the cooled key's own terminal.
+                    }
+                  }
+               }
               if (chunk.reason.kind === 'error'
                 && selection.ref !== undefined
                 && (chunk.reason.failure.code === 'AUTH'

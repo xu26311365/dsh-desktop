@@ -12,7 +12,7 @@
   - fallback-key 行: 拖拽手柄 + 行内状态圆点 + live 冷却倒计时；key-state refs 每次 reader 调用 live 重算（provider 热更新后 badge 读最新 ref 集合，无 stale）。
   - fallback-key 池上限解除（unbounded）。
 - **429 限流恢复时刻提示落地冷却**（packages/llm/llm-pi-ai + packages/client/ui-settings-models）:
-  - 引擎解析 429 响应体里的恢复时刻（"Try again after 10:10:10" 时钟式 / "every 5 minutes" 窗口式）写入密钥轮换冷却，替代默认 60s 起步翻倍策略（上限 24h）。
+- - 引擎解析 429 响应体里的恢复时刻（"Try again after 10:10:10" 时钟式 / "every 5 minutes" 窗口式）写入密钥轮换冷却（无提示时 60s 起步）。
   - 每 provider 可配 `keyStateTimezone`（模型设置 pi-ai 卡内控件，精选高频预设 + 自定义输入）：锁定服务商报时刻的时区，留空按 UTC 解读；无效 IANA 时区名在写时即拒。
   - 修复 ab89ea59 存量的 keyPrimary/keyRequests locale 缺键（CI client tsc 门禁 429 时区改动前即红）。
 - **密钥轮换生态全链路审计**（第六/九/十轮只读审计结案）: resolveApiKey 组合态 / QUOTA settle 双点 / endpointFuses 读写对称 / reference-updated 清排除联动 / reader 幂等去重 / 持久化竞态自愈 / credentials-local 写路径 / keyStateReaders 生命周期 / 401 walk in-flight 边界 —— 全部无新缺陷。
@@ -20,6 +20,9 @@
   - 修复 6a3885ed 恢复远端树时整块抹掉的 requestIdentity 样式（字体回落默认 16px、预设按钮变浏览器原生样式）。
   - 预设 chip 的 querySelector 按本地化文案找 input 的脆弱写法改为 input + datalist 可编辑下拉（对齐同文件时区控件范式，任意 RFC 9110 合法值可手输，locale 改动不再碎）。
   - 整块收进 provider 行同款卡片分组框（--dsw-alias-* token，行节奏与 rowCard 一致），标题 13px / 说明 12px 回落原设计。
+- **429 冷却简化 + 限流轮内就地轮换**（packages/llm/llm-pi-ai）:
+  - 移除 429 指数翻倍阶梯与 2h 封顶：冷却窗口 = 服务商提示（无提示 60s 地板）+ 有界 jitter，单次 429 定长、不随连续命中增长；全冷却池的回退顺序改为严格的引用声明序。
+  - 修复 429/QUOTA 命中后会话停住的问题：带恢复时刻提示的 429 在默认重试策略里超过 backoff 上限时直接放弃（会话终止），即使池内还有可用密钥。现与 401 就地轮换同款处理——本轮尚未流出内容时，被冷却的密钥就地换到下一个可用密钥续跑本轮；池内无可用引用（全冷却/全排除）才保留原始 429/QUOTA 终局交给重试策略，且不会落到仍冷却的密钥上重复限流。
 
 ## 累计改动（自上游基线 841f76d3，含 0.2.3-alpha.3 已交付项）
 

@@ -288,19 +288,14 @@ export function apply(ctx: Context, config: Config): void {
     const lastUsed = (ref: string): number => state?.lastUsed.get(ref) ?? 0
     const order = refs.filter(usable).sort((a, b) => lastUsed(a) - lastUsed(b))
     // When every reference is cooled, a fresh request cannot wait out the
-    // backoff: the retry owner already owns the delay, and the settle path
+    // cooldown: the retry owner already owns the delay, and the settle path
     // cooled each key after the request it served. Walk the cooled references
-    // from the lowest backoff ladder — the key whose window doubled the fewest
-    // times — rather than the strict reference order, so a shared-quota 429
-    // storm recovers on the key with the least backoff left to burn instead
-    // of re-tripping the longest one. The ladder is a deterministic proxy for
-    // the remaining window (the window is base × 2^ladder capped at
-    // MAX_RATE_LIMIT_COOLDOWN_MS), and equal ladders keep reference order
-    // (stable sort), so the choice never flips on the jitter a window carries.
-    const ladder = (ref: string): number => state?.consecutive429.get(ref) ?? 0
+    // in strict reference order, so a shared-quota 429 storm recovers on the
+    // first usable key rather than re-tripping one chosen by the backoff a
+    // window carries.
     const tried = order.length > 0
       ? order
-      : refs.filter(ref => state?.excluded.get(ref) !== true).sort((a, b) => ladder(a) - ladder(b))
+      : refs.filter(ref => state?.excluded.get(ref) !== true).sort((a, b) => a.localeCompare(b))
     for (const ref of tried) {
       const resolved = credentials !== undefined
         ? (await credentials.resolve(ref))?.value
@@ -376,6 +371,13 @@ export function apply(ctx: Context, config: Config): void {
     },
     onServerFailure: (provider) => {
       tripEndpointFuse(provider)
+    },
+    credentialUsable: (provider, ref) => {
+      // The in-place walk of a cooled turn must only land on a reference
+      // rotation itself would take today: not permanently excluded, not
+      // inside its cooldown window.
+      return !providerKeyExcluded(provider, ref)
+        && providerKeyCooldownUntil(provider, ref) === undefined
     },
     waitEndpointFuse: (provider, signal) => new Promise<void>(resolve => {
       const remaining = endpointFuseRemainingMs(provider)
@@ -559,15 +561,14 @@ export function apply(ctx: Context, config: Config): void {
   // `remote.credentials.set`, a hand-edited `.env` observed by the local
   // watcher, or a process reload) clears the auth-failure exclusion on the
   // reference it named: the user replaced the value that failed, so the pool
-  // gets one more chance at it. The old value's cooldown and 429 ladder are
-  // irrelevant to the new one and are cleared together.
+  // gets one more chance at it. The old value's cooldown is irrelevant to the
+  // new one and is cleared together.
   ctx.on('credentials/reference-updated', (ref) => {
     let changed = false
     for (const [, state] of keyStates) {
       if (state?.excluded.get(ref) !== true) continue
       state.excluded.delete(ref)
       state.cooled.delete(ref)
-      state.consecutive429.delete(ref)
       changed = true
     }
     if (changed) {
@@ -593,27 +594,17 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
 }
-/** Default cooling window for one credential after it is rate-limited, before the provider's own hint. */
+/** Fixed cooling window floor for one credential after it is rate-limited: the provider's own hint (when carried) or this default. */
 const DEFAULT_RATE_LIMIT_COOLDOWN_MS = 60_000
-/**
- * Ceiling on the exponential 429 backoff: keys that share one account-level
- * quota bucket all get rate-limited together, so an uncapped doubling ladder
- * would freeze the whole pool for weeks after a single day of daily-quota
- * exhaustion. Capping the window keeps the backoff bounded while a daily
- * quota reset (or the bucket refilling) restores the key.
- */
-const MAX_RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 60_000
 
 /**
  * The fallback key rotation and cooling state of one provider route, kept
- * process-wide. Per reference: the epoch when it entered cooldown, how many
- * consecutive 429s have accumulated (exponential backoff), the epoch of its
- * last successful use (least-recently-used rotation), and whether an auth
- * failure (401/403) has permanently excluded it for this session.
+ * process-wide. Per reference: the epoch when it entered cooldown, the epoch
+ * of its last successful use (least-recently-used rotation), and whether an
+ * auth failure (401/403) has permanently excluded it for this session.
  */
 const keyStates = new Map<string, {
   cooled: Map<string, number>
-  consecutive429: Map<string, number>
   lastUsed: Map<string, number>
   excluded: Map<string, boolean>
   requests: Map<string, number>
@@ -643,8 +634,6 @@ interface PersistedKeyState {
   version: 1
   /** provider route name → ref → epoch ms */
   cooled: Record<string, Record<string, number>>
-  /** provider route name → ref → count */
-  consecutive429: Record<string, Record<string, number>>
   /** provider route name → ref → epoch ms of last successful use */
   lastUsed: Record<string, Record<string, number>>
   /** provider route name → ref → true when permanently excluded */
@@ -670,36 +659,21 @@ async function loadKeyState(): Promise<void> {
     for (const [provider, refs] of Object.entries(parsed.cooled ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
+        state = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, until] of Object.entries(refs)) {
-        // A hand-edited file may carry a non-numeric entry or drop its
-        // updatedAt anchor; a NaN clamp would poison every cooled reference,
-        // so skip garbage and anchor a missing updatedAt to now.
+        // A hand-edited file may carry a non-numeric entry; a NaN clamp would
+        // poison every cooled reference, so skip the garbage. The window is
+        // provider-hint driven, so a stored epoch is trusted as-is.
         if (!Number.isFinite(until)) continue
-        // A state file written by an older build may carry an uncapped ladder
-        // (weeks of backoff after a shared-quota storm); heal it at the
-        // boundary so the pool cannot stay frozen past the new ceiling.
-        const anchor = Number.isFinite(parsed.updatedAt) ? parsed.updatedAt : Date.now()
-        const healed = Math.min(until, anchor + MAX_RATE_LIMIT_COOLDOWN_MS)
-        state.cooled.set(ref, healed)
-      }
-    }
-    for (const [provider, refs] of Object.entries(parsed.consecutive429 ?? {})) {
-      let state = keyStates.get(provider)
-      if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
-        keyStates.set(provider, state)
-      }
-      for (const [ref, count] of Object.entries(refs)) {
-        state.consecutive429.set(ref, count)
+        state.cooled.set(ref, until)
       }
     }
     for (const [provider, refs] of Object.entries(parsed.lastUsed ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
+        state = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, epoch] of Object.entries(refs)) {
@@ -709,7 +683,7 @@ async function loadKeyState(): Promise<void> {
     for (const [provider, refs] of Object.entries(parsed.excluded ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
+        state = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, flag] of Object.entries(refs)) {
@@ -730,7 +704,6 @@ function persistKeyState(): void {
   const snapshot: PersistedKeyState = {
     version: 1,
     cooled: {},
-    consecutive429: {},
     lastUsed: {},
     excluded: {},
     updatedAt: Date.now(),
@@ -739,9 +712,6 @@ function persistKeyState(): void {
     if (state === undefined) continue
     if (state.cooled.size > 0) {
       snapshot.cooled[provider] = Object.fromEntries(state.cooled)
-    }
-    if (state.consecutive429.size > 0) {
-      snapshot.consecutive429[provider] = Object.fromEntries(state.consecutive429)
     }
     if (state.lastUsed.size > 0) {
       snapshot.lastUsed[provider] = Object.fromEntries(state.lastUsed)
@@ -761,7 +731,6 @@ export function getKeyStateSnapshot(): PersistedKeyState {
   const snapshot: PersistedKeyState = {
     version: 1,
     cooled: {},
-    consecutive429: {},
     lastUsed: {},
     excluded: {},
     updatedAt: Date.now(),
@@ -772,9 +741,6 @@ export function getKeyStateSnapshot(): PersistedKeyState {
       snapshot.cooled[provider] = Object.fromEntries(
         [...state.cooled].filter(([, until]) => until > Date.now()),
       )
-    }
-    if (state.consecutive429.size > 0) {
-      snapshot.consecutive429[provider] = Object.fromEntries(state.consecutive429)
     }
     if (state.lastUsed.size > 0) {
       snapshot.lastUsed[provider] = Object.fromEntries(state.lastUsed)
@@ -839,11 +805,12 @@ export interface KeySelection {
 /**
  * Mark one credential reference of a route as rate-limited. The cooldown
  * window is the provider's retry hint (when carried) or the default, floored
- * at the default so a hint shorter than it cannot flap; each consecutive 429
- * doubles the window and adds jitter so a persistently limited key is not
- * re-tried in a tight loop. A successful hit resets the counter. The retry
- * owner (`dsh-llm-retry`) waits out the backoff; when it resumes, the cooled
- * reference is simply skipped. Exposed for tests of the cooldown bookkeeping.
+ * at the default so a hint shorter than it cannot flap; the window is fixed
+ * per 429 — it does not grow with consecutive hits — and carries jitter so a
+ * shared-quota storm does not put every key in and out of cooldown on the
+ * same tick. A successful hit clears it. The retry owner (`dsh-llm-retry`)
+ * waits out the delay; when it resumes, the cooled reference is simply
+ * skipped. Exposed for tests of the cooldown bookkeeping.
  */
 export function coolProviderKey(
   provider: string,
@@ -852,34 +819,27 @@ export function coolProviderKey(
 ): void {
   let state = keyStates.get(provider)
   if (state === undefined) {
-    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
+    state = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
     keyStates.set(provider, state)
   }
-  const consecutive = state.consecutive429.get(ref) ?? 0
   const base = Math.max(retryAfterMs ?? 0, DEFAULT_RATE_LIMIT_COOLDOWN_MS)
-  // The ladder doubles per consecutive 429 but never crosses the ceiling: the
-  // window is for one key's backoff, and a shared-quota 429 storm must not
-  // freeze the pool for weeks (see MAX_RATE_LIMIT_COOLDOWN_MS).
-  const window = Math.min(base * 2 ** consecutive, MAX_RATE_LIMIT_COOLDOWN_MS)
+  const window = base
   const jitter = Math.floor(Math.random() * 5_000)
   const until = Date.now() + window + jitter
   state.cooled.set(ref, until)
-  state.consecutive429.set(ref, consecutive + 1)
   persistKeyState()
   notifyKeyStateUpdated(provider)
 }
 
 /**
  * Record a successful request with one reference: it leaves cooldown, its
- * consecutive-429 counter resets (the next rate limit starts from the base
- * window again), and its last-use epoch moves to now so the least-recently-
- * used rotation walks to a different key next.
+ * last-use epoch moves to now so the least-recently-used rotation walks to a
+ * different key next.
  */
 export function markKeyUsed(provider: string, ref: string): void {
   const state = keyStates.get(provider)
   if (state === undefined) return
   state.cooled.delete(ref)
-  state.consecutive429.delete(ref)
   state.lastUsed.set(ref, Date.now())
   state.requests.set(ref, (state.requests.get(ref) ?? 0) + 1)
   persistKeyState()
@@ -894,7 +854,7 @@ export function markKeyUsed(provider: string, ref: string): void {
 export function excludeProviderKey(provider: string, ref: string): void {
   let state = keyStates.get(provider)
   if (state === undefined) {
-    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
+    state = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
     keyStates.set(provider, state)
   }
   state.excluded.set(ref, true)

@@ -479,11 +479,6 @@ describe('PiAiAdapter provider routing', () => {
     const server = await mockServer([{ status, body: JSON.stringify({ error: { message: `provider ${status}` } }) }])
     const ctx = await harness(server.url)
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
-    if (status === 429) {
-      console.log('[DIAG-429] finish:', JSON.stringify(result.finish))
-      console.log('[DIAG-429] server.paths:', JSON.stringify(server.paths))
-      console.log('[DIAG-429] server.requests count:', server.requests?.length)
-    }
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code } })
     expect(server.paths).toEqual(['/chat/completions'])
   })

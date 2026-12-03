@@ -62,10 +62,8 @@ describe('fallback API key rotation after a rate limit', () => {
     // is now cooled by the 429.
     expect(providerKeyCooldownUntil('deepseek', 'FB_KEY_A')).toBeGreaterThan(Date.now())
 
-    // Second attempt: both keys are cooled, so the rotation waits out the
-    // shortest window (FB_KEY_A's 100ms pre-cool is long gone; FB_KEY_B's
-    // default 60s window is active). The wait is capped and the request
-    // proceeds on the least-recently-used usable reference.
+    // Second attempt: both keys are cooled, so the strict reference order
+    // applies — FB_KEY_A, the primary, goes out first.
     const second = await assemble(ctx, { provider: 'deepseek', model: 'm', messages: [
       { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     ] })
@@ -90,31 +88,37 @@ describe('fallback API key rotation after a rate limit', () => {
     expect(providerKeyExcluded('exc-session', 'K_X')).toBe(true)
   })
 
-  it('exponential backoff doubles the cooldown window on consecutive 429s', () => {
+  it('keeps the cooldown window fixed per 429: a second hit does not grow it', () => {
+    // The window is the provider hint floored at the 60s default, plus a
+    // bounded jitter, and it does not compound on consecutive hits: a
+    // persistently limited key cools for one more window, not double.
     coolProviderKey('exp-test', 'K1', 60_000)
     const firstUntil = providerKeyCooldownUntil('exp-test', 'K1')
     expect(firstUntil).toBeGreaterThan(Date.now())
-    // Simulate a second consecutive 429 on the same key: the window doubles.
     coolProviderKey('exp-test', 'K1', 60_000)
     const secondUntil = providerKeyCooldownUntil('exp-test', 'K1')
-    expect(secondUntil).toBeGreaterThan(firstUntil ?? Date.now())
+    // Each window is one base plus the bounded jitter, never a compounding
+    // multiple: both windows stay inside the same ceiling.
+    for (const until of [firstUntil, secondUntil]) {
+      expect(until - Date.now()).toBeLessThanOrEqual(60_000 + 5_000)
+    }
   })
 
-  it('caps the exponential 429 ladder so a shared-quota storm cannot freeze a key for weeks', () => {
+  it('keeps a shared-quota storm to one window per hit, so it cannot freeze a key for weeks', () => {
     // A second-day quota storm re-trips the same cooled key dozens of times;
-    // the window doubles per hit but must not climb past the 2h ceiling.
+    // each hit re-anchors the fixed window, so the cooldown never compounds.
     for (let i = 0; i < 30; i++) {
       coolProviderKey('exp-cap', 'K9', 60_000)
     }
     const until = providerKeyCooldownUntil('exp-cap', 'K9') ?? 0
-    expect(until - Date.now()).toBeLessThanOrEqual(2 * 60 * 60_000 + 5_000)
+    expect(until - Date.now()).toBeLessThanOrEqual(60_000 + 5_000)
   })
 
-  it('clears an auth-failure exclusion (and its cooldown ladder) when the reference is written again', async () => {
+  it('clears an auth-failure exclusion (and its cooldown) when the reference is written again', async () => {
     // The user replaces the value that failed, through the credentials
     // service: the store's committed-write event names the reference, and the
-    // plugin clears the exclusion together with the old value's cooldown and
-    // 429 ladder so the pool gets one more chance at the new value.
+    // plugin clears the exclusion together with the old value's cooldown so
+    // the pool gets one more chance at the new value.
     const first = await mockServer([{ events: textEvents }])
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)
@@ -147,8 +151,9 @@ describe('fallback API key rotation after a rate limit', () => {
 
   it('cools the selected key on a terminal quota exhaustion, not only on 429 rate limits', async () => {
     // A shared daily-quota 429 classifies as QUOTA (the quota wording outranks
-    // the 429 rule); the settle path must cool the key that served it exactly
-    // like a plain rate limit, so the next request rotates to the fallback.
+    // the 429 rule); the settle path cools the key that served it exactly like
+    // a plain rate limit and walks the open turn onto the fallback, so the
+    // exhausted key's terminal never reaches the consumer.
     vi.stubEnv('Q_A', 'key-q-a')
     vi.stubEnv('Q_B', 'key-q-b')
     const first = await mockServer([
@@ -171,14 +176,12 @@ describe('fallback API key rotation after a rate limit', () => {
     const result = await assemble(ctx, { provider: 'quota-cool', model: 'm', messages: [
       { role: 'user', content: [{ type: 'text', text: 'hi' }] },
     ] })
-    expect(result.finish, JSON.stringify(result.finish)).toMatchObject({ kind: 'error', failure: { code: 'QUOTA' } })
-    // The exhausted key is cooled, like a 429 would be.
+    // The walk completes the turn under the fallback; no QUOTA finish.
+    expect(result.finish, JSON.stringify(result.finish)).toMatchObject({ kind: 'stop' })
+    expect(result.message.content.some(block => block.type === 'text' && block.text === 'hello')).toBe(true)
+    // The exhausted key is cooled, like a 429 would be, so the next rotation
+    // starts from the sibling.
     expect(providerKeyCooldownUntil('quota-cool', 'Q_A')).toBeDefined()
-    // The follow-up request rotates to the fallback key and succeeds.
-    const second = await assemble(ctx, { provider: 'quota-cool', model: 'm', messages: [
-      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
-    ] })
-    expect(second.finish).toMatchObject({ kind: 'stop' })
     const auth = first.headers.map(h => String(h['authorization'] ?? ''))
     expect(auth[0]).toBe('Bearer key-q-a')
     expect(auth[1]).toBe('Bearer key-q-b')
@@ -217,13 +220,12 @@ describe('fallback API key rotation after a rate limit', () => {
     expect(first.headers).toHaveLength(0)
   })
 
-  it('sends a fully-cooled pool under the key with the lowest backoff ladder', async () => {
+  it('sends a fully-cooled pool under the first reference in strict order', async () => {
     vi.stubEnv('K_A', 'key-cap-a')
     vi.stubEnv('K_B', 'key-cap-b')
-    // Pre-cool both keys on different ladders: K-A once, K-B until the ladder
-    // caps (its window is now the ceiling, K-A's the base). With every
-    // reference cooled, the strict reference order is abandoned in favor of
-    // the key whose backoff laddered the least (K-A).
+    // Pre-cool both keys until past this request: K-A on a short hint, K-B
+    // re-tripped by a storm. With every reference cooled, the strict
+    // reference order applies — K_A, the primary, goes out first.
     coolProviderKey('cap-select', 'K_A', 200)
     for (let i = 0; i < 30; i++) {
       coolProviderKey('cap-select', 'K_B', 60_000)
@@ -401,5 +403,106 @@ describe('fallback API key rotation after a rate limit', () => {
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'AUTH' } })
     // Only the rejected wire request happened; the exhausted pool sends nothing more.
     expect(first.headers).toHaveLength(1)
+  })
+
+  it('rotates to a sibling key when the selected key is rate-limited mid-turn', async () => {
+    // Unlike AUTH, a 429 is inside the default retry policy, but the retry
+    // owner would only wait out the provider's hint on the same key; the
+    // in-place walk lands the still-open turn on the next usable reference
+    // instead, so the turn completes without the caller's retry.
+    vi.stubEnv('RL_A', 'key-rl-a')
+    vi.stubEnv('RL_B', 'key-rl-b')
+    const first = await mockServer([
+      { status: 429, body: 'rate limited' },
+      { events: textEvents },
+    ])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'rl-walk': {
+          api: 'openai-completions',
+          apiKeyEnv: 'RL_A',
+          fallbackApiKeys: ['RL_B'],
+          baseURL: first.url,
+          models: [{ id: 'm', contextWindow: 8192 }],
+        },
+      },
+    })
+    const result = await assemble(ctx, { provider: 'rl-walk', model: 'm', messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ] })
+    // The rate-limited key's turn walks to the sibling and completes: no
+    // RATE_LIMIT finish reaches the consumer.
+    expect(result.finish).toMatchObject({ kind: 'stop' })
+    expect(result.message.content.some(block => block.type === 'text' && block.text === 'hello')).toBe(true)
+    // The limited reference stays cooled so the next rotation skips it.
+    expect(providerKeyCooldownUntil('rl-walk', 'RL_A')).toBeDefined()
+    const auth = first.headers.map(h => String(h['authorization'] ?? ''))
+    expect(auth[0]).toBe('Bearer key-rl-a')
+    expect(auth[1]).toBe('Bearer key-rl-b')
+  })
+
+  it('keeps the faithful 429 finish when a single-key pool has no sibling to walk to', async () => {
+    // With one reference the walk has nowhere to land: the key is cooled, the
+    // re-resolve returns it again, and the turn keeps the 429 finish for the
+    // retry owner rather than collapsing into an empty-pool error.
+    vi.stubEnv('RL_ONE', 'key-rl-one')
+    const first = await mockServer([
+      { status: 429, body: 'rate limited' },
+    ])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'rl-single': {
+          api: 'openai-completions',
+          apiKeyEnv: 'RL_ONE',
+          baseURL: first.url,
+          models: [{ id: 'm', contextWindow: 8192 }],
+        },
+      },
+    })
+    const result = await assemble(ctx, { provider: 'rl-single', model: 'm', messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ] })
+    expect(providerKeyCooldownUntil('rl-single', 'RL_ONE')).toBeDefined()
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
+    // The single wire request hit the limit; nothing more was sent.
+    expect(first.headers).toHaveLength(1)
+  })
+
+  it('keeps the 429 finish instead of re-tripping a still-cooled sibling', async () => {
+    // Pre-cool the primary so the turn goes out on the fallback. The fallback
+    // then 429s and is cooled too, so the pool is drained: the walk must not
+    // land on the still-cooled primary, or it would only stack another 429.
+    vi.stubEnv('FC_A', 'key-fc-a')
+    vi.stubEnv('FC_B', 'key-fc-b')
+    coolProviderKey('fc-walk', 'FC_A', 60_000)
+    const first = await mockServer([
+      { status: 429, body: 'rate limited' },
+    ])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'fc-walk': {
+          api: 'openai-completions',
+          apiKeyEnv: 'FC_A',
+          fallbackApiKeys: ['FC_B'],
+          baseURL: first.url,
+          models: [{ id: 'm', contextWindow: 8192 }],
+        },
+      },
+    })
+    const result = await assemble(ctx, { provider: 'fc-walk', model: 'm', messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ] })
+    // The un-cooled reference served the 429 and is now cooled too; the walk
+    // refuses to re-trip the still-cooled primary, so the 429 finish stands.
+    expect(providerKeyCooldownUntil('fc-walk', 'FC_B')).toBeDefined()
+    expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'RATE_LIMIT' } })
+    const auth = first.headers.map(h => String(h['authorization'] ?? ''))
+    expect(auth).toEqual(['Bearer key-fc-b'])
   })
 })
