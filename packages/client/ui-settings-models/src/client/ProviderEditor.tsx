@@ -68,15 +68,28 @@ function KeyStateBadge(
   cooldownLabel: string | undefined,
   t: T,
   styles: Record<string, string>,
+  refLabel?: string,
 ): ReactNode {
   if (state === undefined) return null
+  const isPrimary = state.isPrimary === true && state.status === 'active'
+  const parts: string[] = []
+  if (isPrimary && refLabel) parts.push(`${refLabel} · ${t('keyPrimary')}`)
+  else if (!isPrimary && refLabel) parts.push(refLabel)
+  parts.push(t(`fallbackKeyState_${state.status}`))
+  if (state.requests !== undefined && state.requests > 0) {
+    parts.push(`${state.requests} ${t('keyRequests')}`)
+  }
+  if (cooldownLabel !== undefined) parts.push(cooldownLabel)
+  const title = parts.join(' · ')
   return (
     <span
-      className={styles['fallbackKeyState']}
-      title={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
-      aria-label={cooldownLabel === undefined ? t(`fallbackKeyState_${state.status}`) : `${t(`fallbackKeyState_${state.status}`)} · ${cooldownLabel}`}
+      className={`${styles['fallbackKeyState']}${isPrimary ? ` ${styles['fallbackKeyState_primary']}` : ''}`}
+      title={title}
+      aria-label={title}
     >
+      {isPrimary ? <span className={styles['fallbackKeyState_primaryMark']}>★ {refLabel ?? ''}</span> : (refLabel ? <span className={styles['fallbackKeyState_refLabel']}>{refLabel}</span> : null)}
       <span className={styles[`fallbackKeyState_${state.status}`]} />
+      {state.requests !== undefined && state.requests > 0 ? <span className={styles['fallbackKeyState_reqCount']}>{state.requests} {t('keyRequests')}</span> : null}
       {cooldownLabel === undefined ? null : <span className={styles['fallbackKeyCooldown']}>{cooldownLabel}</span>}
     </span>
   )
@@ -738,6 +751,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                   cooldownLabelOf(keyStates?.find(s => s.ref === namedRef), keyStatesAt),
                   k => t(k),
                   styles,
+                  namedRef,
                 )
               ) : null}
             </div>
@@ -757,6 +771,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                     cooldownLabelOf(state, keyStatesAt),
                     k => t(k),
                     styles,
+                    slot.ref,
                   )
                   return (
                     <div

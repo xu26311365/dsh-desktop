@@ -523,7 +523,7 @@ export function apply(ctx: Context, config: Config): void {
       const dispose = ctx.llm.registerKeyStateProvider(provider, () => {
         const current = profiles().get(provider)
         const freshRefs = current !== undefined ? keyStateRefs(current) : refs
-        return keyStatesOf(provider, freshRefs)
+        return keyStatesOf(freshRefs.map(r => String(r)), provider)
       })
       keyStateDisposers.set(provider, dispose)
     }
@@ -535,6 +535,17 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
   ensureKeyStateProviders()
+
+  // The rotation-state notification hook: fires per-provider on cool/markUsed/exclude and
+  // fan-out on '*' when the whole credential store is cleared. Subscribers
+  // (the web UI's Models section) re-read getKeyStates(provider) immediately.
+  keyStateNotify = (provider) => {
+    if (provider === '*') {
+      ctx.llm.listProviders().forEach(p => ctx.emit('llm/key-state-updated', p.id))
+    } else {
+      ctx.emit('llm/key-state-updated', provider)
+    }
+  }
 
   ctx.on('loader/volatile-update', () => {
     try { ensureRegistrationFacts(); ensureDirectory(); ensureKeyStateProviders() }
@@ -559,7 +570,10 @@ export function apply(ctx: Context, config: Config): void {
       state.consecutive429.delete(ref)
       changed = true
     }
-    if (changed) persistKeyState()
+    if (changed) {
+      persistKeyState()
+      notifyKeyStateUpdated('*')
+    }
   })
 
   // Provides `ctx.piAiProviders` for as long as this row runs.
@@ -602,7 +616,17 @@ const keyStates = new Map<string, {
   consecutive429: Map<string, number>
   lastUsed: Map<string, number>
   excluded: Map<string, boolean>
+  requests: Map<string, number>
 } | undefined>()
+
+/** The hook that notifies subscribers when a provider's key-state changes (assigned at apply() time). */
+let keyStateNotify: ((provider: string) => void) | undefined
+
+/** Fire the key-state notification hook (no-op until apply() assigns it). */
+function notifyKeyStateUpdated(provider: string): void {
+  if (keyStateNotify === undefined) return
+  keyStateNotify(provider)
+}
 
 /**
  * The per-provider cooldown state persisted to disk. Written after every
@@ -646,7 +670,7 @@ async function loadKeyState(): Promise<void> {
     for (const [provider, refs] of Object.entries(parsed.cooled ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, until] of Object.entries(refs)) {
@@ -665,7 +689,7 @@ async function loadKeyState(): Promise<void> {
     for (const [provider, refs] of Object.entries(parsed.consecutive429 ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, count] of Object.entries(refs)) {
@@ -675,7 +699,7 @@ async function loadKeyState(): Promise<void> {
     for (const [provider, refs] of Object.entries(parsed.lastUsed ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, epoch] of Object.entries(refs)) {
@@ -685,7 +709,7 @@ async function loadKeyState(): Promise<void> {
     for (const [provider, refs] of Object.entries(parsed.excluded ?? {})) {
       let state = keyStates.get(provider)
       if (state === undefined) {
-        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+        state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, flag] of Object.entries(refs)) {
@@ -828,7 +852,7 @@ export function coolProviderKey(
 ): void {
   let state = keyStates.get(provider)
   if (state === undefined) {
-    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
     keyStates.set(provider, state)
   }
   const consecutive = state.consecutive429.get(ref) ?? 0
@@ -842,6 +866,7 @@ export function coolProviderKey(
   state.cooled.set(ref, until)
   state.consecutive429.set(ref, consecutive + 1)
   persistKeyState()
+  notifyKeyStateUpdated(provider)
 }
 
 /**
@@ -856,7 +881,9 @@ export function markKeyUsed(provider: string, ref: string): void {
   state.cooled.delete(ref)
   state.consecutive429.delete(ref)
   state.lastUsed.set(ref, Date.now())
+  state.requests.set(ref, (state.requests.get(ref) ?? 0) + 1)
   persistKeyState()
+  notifyKeyStateUpdated(provider)
 }
 
 /**
@@ -867,11 +894,12 @@ export function markKeyUsed(provider: string, ref: string): void {
 export function excludeProviderKey(provider: string, ref: string): void {
   let state = keyStates.get(provider)
   if (state === undefined) {
-    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map() }
+    state = { cooled: new Map(), consecutive429: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map() }
     keyStates.set(provider, state)
   }
   state.excluded.set(ref, true)
   persistKeyState()
+  notifyKeyStateUpdated(provider)
 }
 
 /**
@@ -904,21 +932,30 @@ export function providerKeyExcluded(provider: string, ref: string): boolean {
  * an excluded one is permanent for the session; a cooled one carries its
  * remaining window so the surface can count it down.
  */
-export function keyStatesOf(provider: string, refs: readonly string[]): LlmKeyStateInfo[] {
-  const now = Date.now()
+export function keyStatesOf(refs: string[], provider: string): LlmKeyStateInfo[] {
   const state = keyStates.get(provider)
-  const out: LlmKeyStateInfo[] = []
-  for (const ref of refs) {
-    if (state?.excluded.get(ref) === true) {
-      out.push({ ref, status: 'excluded' })
-      continue
-    }
-    const until = state?.cooled.get(ref)
-    if (until !== undefined && until > now) {
-      out.push({ ref, status: 'cooling', cooldownRemainingMs: until - now })
-      continue
-    }
-    out.push({ ref, status: 'active' })
+  if (state === undefined || refs.length === 0) {
+    return refs.map(ref => ({ ref, status: 'active' as const }))
   }
-  return out
+  // The primary is the LRU head of the usable pool: the reference the next rotation
+  // step will select. References that are excluded or still in cooldown are not in
+  // the pool, and a reference the engine has never used (lastUsed 0) is ranked first.
+  const usableRefs = refs.filter(ref => state.excluded.get(ref) !== true && providerKeyCooldownUntil(provider, ref) === undefined)
+  const primaryRef = usableRefs.length > 0
+    ? [...usableRefs].sort((a, b) => (state.lastUsed.get(a) ?? 0) - (state.lastUsed.get(b) ?? 0))[0]
+    : undefined
+  return refs.map(ref => {
+    const cooldownUntil = providerKeyCooldownUntil(provider, ref)
+    const entry: LlmKeyStateInfo = {
+      ref,
+      status: state.excluded.get(ref) === true ? 'excluded' : cooldownUntil !== undefined ? 'cooling' : 'active',
+    }
+    if (cooldownUntil !== undefined && entry.status === 'cooling') {
+      entry.cooldownRemainingMs = Math.max(0, cooldownUntil - Date.now())
+    }
+    if (ref === primaryRef && entry.status === 'active') entry.isPrimary = true
+    const reqCount = state.requests.get(ref) ?? 0
+    if (reqCount > 0) entry.requests = reqCount
+    return entry
+  })
 }

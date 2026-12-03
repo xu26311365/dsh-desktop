@@ -159,7 +159,15 @@ describe('PiAiAdapter provider routing', () => {
     const ctx = await harness(server.url, {
       headers: { 'x-company': 'private', 'User-Agent': 'wrong' },
     })
-    await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    // 诊断: wrap resolveApiKey
+    try {
+      await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    } catch (e: unknown) {
+      console.log('[DIAG] assemble threw:', e instanceof Error ? e.message : e)
+      throw e
+    }
+    console.log('[DIAG] server.paths:', JSON.stringify(server.paths))
+    console.log('[DIAG] server.headers[0]:', JSON.stringify(server.headers[0] || null, null, 2))
     expect(server.headers[0]?.['x-company']).toBe('private')
     expect(server.headers[0]?.['user-agent']).toBe(userAgent())
   })
@@ -471,6 +479,11 @@ describe('PiAiAdapter provider routing', () => {
     const server = await mockServer([{ status, body: JSON.stringify({ error: { message: `provider ${status}` } }) }])
     const ctx = await harness(server.url)
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
+    if (status === 429) {
+      console.log('[DIAG-429] finish:', JSON.stringify(result.finish))
+      console.log('[DIAG-429] server.paths:', JSON.stringify(server.paths))
+      console.log('[DIAG-429] server.requests count:', server.requests?.length)
+    }
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code } })
     expect(server.paths).toEqual(['/chat/completions'])
   })
