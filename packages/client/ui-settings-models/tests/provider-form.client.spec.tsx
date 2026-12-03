@@ -1328,7 +1328,7 @@ describe('hand-declared providers', () => {
     // offers no route-level protocol to override them with.
     await mountSection({ providers: { openai: { apiKeyEnv: 'OPENAI_API_KEY' } } })
     openEditor('openai')
-    expect(shownFields()).toEqual([en.keyInput, en.baseUrl])
+    expect(shownFields()).toEqual([en.keyInput, en.baseUrl, en.keyStateTimezone])
     cleanup()
 
     // A hand-declared route named its own protocol at creation, so editing it
@@ -1338,7 +1338,7 @@ describe('hand-declared providers', () => {
       declaredRoutes: ['acme-gateway'],
     })
     openEditor('acme-gateway')
-    expect(shownFields()).toEqual([en.keyInput, en.customDisplayName, en.baseUrl, en.customApi])
+    expect(shownFields()).toEqual([en.keyInput, en.customDisplayName, en.baseUrl, en.customApi, en.keyStateTimezone])
   })
 
   it('requires a key before a keyless declared route switches to the Gemini protocol', async () => {
