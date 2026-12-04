@@ -701,15 +701,22 @@ async function loadKeyState(): Promise<void> {
  * Fire-and-forget: a disk failure must not block the request path.
  */
 function persistKeyState(): void {
+  const now = Date.now()
   const snapshot: PersistedKeyState = {
     version: 1,
     cooled: {},
     lastUsed: {},
     excluded: {},
-    updatedAt: Date.now(),
+    updatedAt: now,
   }
   for (const [provider, state] of keyStates) {
     if (state === undefined) continue
+    // A cooled entry whose window has run off is dead state (the reader treats
+    // it as expired); prune it from the map and out of the file, or one stale
+    // epoch would grow the persisted file forever and be re-trusted on restart.
+    for (const [ref, until] of [...state.cooled]) {
+      if (until <= now) state.cooled.delete(ref)
+    }
     if (state.cooled.size > 0) {
       snapshot.cooled[provider] = Object.fromEntries(state.cooled)
     }

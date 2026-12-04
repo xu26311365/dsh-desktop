@@ -18,12 +18,20 @@ export const Config = z.object({
   userAgentOverride: z.string().default('').volatile(),
 })
 
-/** The `DSH_USER_AGENT` value carried when this host module loaded; the clear path restores it. */
-const LAUNCH_USER_AGENT = process.env.DSH_USER_AGENT ?? ''
-
 // Mirrors @deepseek-ai/dsh-llm's attribution gate: only RFC 9110 field values reach the environment,
 // so a provider request can never throw on it.
 const FIELD_VALUE = /^[\x21-\x7e]+(\s[\x21-\x7e]+)*$/
+
+/**
+ * The `DSH_USER_AGENT` value carried when this host module loaded; the clear path restores it.
+ * A hand-set launch value the attribution gate would reject (it throws on an illegal field
+ * value) is treated as unset, so the restore path can never write back a value that would make
+ * every provider request throw.
+ */
+const LAUNCH_USER_AGENT = (() => {
+  const raw = process.env.DSH_USER_AGENT
+  return raw !== undefined && FIELD_VALUE.test(raw) ? raw : ''
+})()
 
 /**
  * Project the persisted override onto the process environment.

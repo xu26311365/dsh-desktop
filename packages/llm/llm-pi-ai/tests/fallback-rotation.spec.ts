@@ -1,4 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
@@ -508,4 +511,58 @@ describe('fallback API key rotation after a rate limit', () => {
     const auth = first.headers.map(h => String(h['authorization'] ?? ''))
     expect(auth).toEqual(['Bearer key-fc-b'])
   })
+
+  it('prunes run-off cooldowns from the persisted key-state file before writing it', async () => {
+    // A dead cooldown window must not outlive its window in the state file:
+    // the persist path prunes run-off entries from the in-memory map, or one
+    // stale epoch would grow the file forever and be re-trusted on a restart.
+    // The state file path is computed from the home directory at each call,
+    // so point home at a throwaway directory (the auth.spec.ts convention)
+    // and never touch the real user file.
+    const home = await mkdtemp(`${tmpdir()}\/prune-`)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      // A stored epoch older than now: the loader trusts it as-is (a hand-
+      // edited file is the writer; the 60s floor coolProviderKey applies does
+      // not re-run on load), so the reader treats it as already run off and
+      // the next persist must prune it.
+      const now = Date.now()
+      await mkdir(join(home, '.dsh'), { recursive: true })
+      await writeFile(
+        join(home, '.dsh', 'llm-pi-ai-key-state.json'),
+        JSON.stringify({
+          version: 1,
+          cooled: { 'prune-test': { K_DEAD: now - 1_000, K_LIVE: now + 60_000 } },
+          updatedAt: now,
+        }),
+        'utf8',
+      )
+      await LlmPiAi.loadPersistedKeyState()
+      expect(providerKeyCooldownUntil('prune-test', 'K_DEAD')).toBeUndefined()
+      expect(providerKeyCooldownUntil('prune-test', 'K_LIVE')).toBeDefined()
+      // The persist is fire-and-forget on the write; poll the file for the
+      // pruned snapshot instead of guessing at a settle delay.
+      await LlmPiAi.persistCurrentKeyState()
+      let raw: { cooled: Record<string, Record<string, number>> } | undefined
+      const deadline = Date.now() + 2_000
+      do {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        try {
+          raw = JSON.parse(await readFile(LlmPiAi.keyStateFilePath(), 'utf8')) as typeof raw
+        } catch {
+          raw = undefined // the write has not landed yet
+        }
+      } while ((raw === undefined || raw.cooled['prune-test']?.['K_DEAD'] !== undefined) && Date.now() < deadline)
+      expect(raw, 'the pruned state file never landed').toBeDefined()
+      expect(raw?.cooled['prune-test']?.['K_DEAD']).toBeUndefined()
+      expect(raw?.cooled['prune-test']?.['K_LIVE']).toBeGreaterThan(now)
+      // The in-memory map pruned the dead entry at persist time.
+      expect(providerKeyCooldownUntil('prune-test', 'K_DEAD')).toBeUndefined()
+      expect(providerKeyCooldownUntil('prune-test', 'K_LIVE')).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 10_000)
 })
