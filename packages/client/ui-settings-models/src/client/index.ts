@@ -100,10 +100,10 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
   // Registration-time text (the nav label thunk) and the inject faces share
   // one bound translate; copy freshness rides the locale revision.
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
-  // Pushed key-state rotation signal: a counter bumped by the remote
-  // `llm/key-state-updated` event. The editor's KeyStateBadge re-reads its
-  // key states when the counter changes, so a cooldown / exclusion /
-  // rotation step renders without a page reload.
+   // Pushed key-state rotation signal: a counter bumped by the remote
+   // `llm/key-state-updated` event. The editor's key rows re-read their
+   // states when the counter changes, so a cooldown / exclusion /
+   // rotation step renders without a page reload.
   const keyStateSignal: import('./ProviderEditor.tsx').KeyStateSignal = (() => {
     let version = 0
     const listeners = new Set<() => void>()
