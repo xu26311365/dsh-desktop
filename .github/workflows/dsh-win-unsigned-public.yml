@@ -110,10 +110,10 @@ jobs:
         run: |
           $exe = Get-ChildItem 'apps\desktop\.desktop-build\targets\win-x64\unsigned-artifacts\dsh-desktop-*.exe' | Select-Object -First 1
           if ($exe -eq $null) { throw 'no unsigned NSIS installer found in the expected directory' }
+          # Blank (or the explicit 'rebuild' keyword) publishes the day's rolling release;
+          # any other value is an experimental tag whose assets get overwritten instead.
           $tag = if ($env:EXP_RELEASE -ne '' -and $env:EXP_RELEASE -ne 'rebuild') {
             $env:EXP_RELEASE
-          } elseif ($env:EXP_RELEASE -eq 'rebuild') {
-            'dsh-win-x64-' + [datetime]::UtcNow.ToString('yyyyMMdd')
           } else {
             'dsh-win-x64-' + [datetime]::UtcNow.ToString('yyyyMMdd')
           }
