@@ -650,7 +650,7 @@ function notifyKeyStateUpdated(provider: string): void {
  * it, which is the migration.
  */
 interface PersistedKeyState {
-  version: 2
+  version: 1 | 2
   /** provider route name → ref → epoch ms */
   cooled: Record<string, Record<string, number>>
   /** provider route name → ref → epoch ms of last successful use */
@@ -675,7 +675,7 @@ function keyStatePath(): string {
 async function loadKeyState(): Promise<void> {
   try {
     const raw = await readFile(keyStatePath(), 'utf8')
-    const parsed = JSON.parse(raw) as PersistedKeyState
+    const parsed = JSON.parse(raw) as Partial<PersistedKeyState>
     if (parsed.version !== 1 && parsed.version !== 2) return
     // A version-1 file may carry a stickyIndex field (a forward write); a
     // version-2 file always does. Either way the loader reads it.
@@ -715,14 +715,15 @@ async function loadKeyState(): Promise<void> {
         if (flag) state.excluded.set(ref, true)
       }
     }
-    for (const [provider, refs] of Object.entries((parsed as Record<string, unknown>).stickyIndex ?? {})) {
+    for (const [provider, refs] of Object.entries((parsed.stickyIndex ?? {}) as Record<string, Record<string, unknown>>)) {
       let state = keyStates.get(provider)
       if (state === undefined) {
         state = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map(), stickyIndex: new Map() }
         keyStates.set(provider, state)
       }
       for (const [ref, pos] of Object.entries(refs)) {
-        if (Number.isFinite(pos)) state.stickyIndex.set(ref, pos)
+        const num = typeof pos === 'number' ? pos : Number(pos)
+        if (Number.isFinite(num)) state.stickyIndex.set(ref, num)
       }
     }
   } catch {
