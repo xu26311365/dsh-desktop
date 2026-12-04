@@ -73,17 +73,19 @@ const TIMEZONE_PRESETS = [
   'America/Los_Angeles',
 ] as const
 
-/**
- * The 🟢/🟡/🔴 status dot plus an optional cooldown countdown for one
- * credential reference, shared by the primary key row and the fallback
- * pool. A reference the engine has not yet reported (a freshly added
- * fallback, or the primary when the profile names no reference) renders
- * no dot — it is not tracked until its first request settles.
- */
-type T = (key: keyof typeof en) => string
-/**
- * Pushed key-state rotation signal. The llm adapter emits `llm/key-state-updated`
- * on every cool / markUsed / exclude; a counter bumped by that event lets the
+  /**
+   * The status pill of one key row: a coloured dot plus the short status
+   * word (primary / active / cooling / excluded), seated in the row's own
+   * grid column. The reference label and the request count have their own
+   * columns, so the pill keeps only the state. A reference the engine has
+   * not yet reported (a freshly added fallback, or the primary when the
+   * profile names no reference) renders no pill — it is not tracked until
+   * its first request settles.
+   */
+  type T = (key: keyof typeof en) => string
+  /**
+   * Pushed key-state rotation signal. The llm adapter emits `llm/key-state-updated`
+   * on every cool / markUsed / exclude; a counter bumped by that event lets the
  * editor re-read the per-key states without waiting for a page reload. The
  * external store is a plain number so no re-render happens when it is 0.
  */
@@ -93,37 +95,36 @@ export interface KeyStateSignal {
   readonly bump: () => void
 }
 
-function KeyStateBadge(
-  state: LlmKeyStateInfo | undefined,
-  cooldownLabel: string | undefined,
-  t: T,
-  styles: Record<string, string>,
-  refLabel?: string,
-): ReactNode {
-  if (state === undefined) return null
-  const isPrimary = state.isPrimary === true && state.status === 'active'
-  const parts: string[] = []
-  if (isPrimary && refLabel) parts.push(`${refLabel} · ${t('keyPrimary')}`)
-  else if (!isPrimary && refLabel) parts.push(refLabel)
-  parts.push(t(`fallbackKeyState_${state.status}`))
-  if (state.requests !== undefined && state.requests > 0) {
-    parts.push(`${state.requests} ${t('keyRequests')}`)
-  }
-  if (cooldownLabel !== undefined) parts.push(cooldownLabel)
-  const title = parts.join(' · ')
-  return (
-    <span
-      className={`${styles['fallbackKeyState']}${isPrimary ? ` ${styles['fallbackKeyState_primary']}` : ''}`}
-      title={title}
-      aria-label={title}
-    >
-      {isPrimary ? <span className={styles['fallbackKeyState_primaryMark']}>★ {refLabel ?? ''}</span> : (refLabel ? <span className={styles['fallbackKeyState_refLabel']}>{refLabel}</span> : null)}
-      <span className={styles[`fallbackKeyState_${state.status}`]} />
-      {state.requests !== undefined && state.requests > 0 ? <span className={styles['fallbackKeyState_reqCount']}>{state.requests} {t('keyRequests')}</span> : null}
-      {cooldownLabel === undefined ? null : <span className={styles['fallbackKeyCooldown']}>{cooldownLabel}</span>}
-    </span>
-  )
-}
+ function keyStatusPill(
+   state: LlmKeyStateInfo | undefined,
+   isPrimaryRow: boolean,
+   t: T,
+   styles: Record<string, string>,
+ ): ReactNode {
+   if (state === undefined) return null
+   const primary = isPrimaryRow && state.isPrimary === true && state.status === 'active'
+   const kind = primary ? 'primary' : state.status
+   const label = primary
+     ? t('keyPrimary')
+     : t(state.status === 'cooling' ? 'keyStatusCooling' : state.status === 'excluded' ? 'keyStatusExcluded' : 'keyStatusActive')
+   const titleParts: string[] = []
+   if (primary) titleParts.push(t('keyPrimaryBadge'))
+   titleParts.push(label)
+   if (state.requests !== undefined && state.requests > 0) {
+     titleParts.push(`${state.requests} ${t('keyRequests')}`)
+   }
+   const title = titleParts.join(' · ')
+   return (
+     <span
+       className={`${styles['keyStatusPill']} ${styles[`keyStatusPill_${kind}`]}`}
+       title={title}
+       aria-label={title}
+     >
+       <span className={styles['keyStatusDot']} />
+       {label}
+     </span>
+   )
+ }
 
 /** The MM:SS countdown label for a cooling reference, or undefined when not cooling. */
 function cooldownLabelOf(
@@ -758,18 +759,55 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     const keyPlaceholder = keyHint === undefined || props.credentialRequired === true
       ? t('keyPlaceholder')
       : t('keyPlaceholderFallback').replace('{hint}', () => keyHint)
-    /** What both family editors take: the rows, whose layer owns them, and the two writes. */
-    const catalogProps = {
-      models,
-      overridden: modelsOverridden,
-      t,
-      disabled,
-      attempt: refused.attempt,
-      onChange: (next: Record<string, unknown>[]) => {
-        setDraft(current => schema.setPath(current, ['models'], next))
-      },
-      onReset: () => { setDraft(current => schema.deletePath(current, ['models'])) },
-    }
+      /** The engine's rotation state of the primary reference, read once per render for its grid columns. */
+      const primaryKeyState = keyStates?.find(s => s.ref === namedRef)
+      /** The credential input and its report paragraphs, shared by the grid row and the plain field.
+       *  A div (not a fragment) so the plain branch keeps the baseline double-div tree position
+       *  and React does not remount the ApiKeyInput when the saved-key state transitions. */
+      const keyInputBlock = (
+        <div>
+          <ApiKeyInput
+            t={t}
+            value={keyText}
+            {...keyRemoval === undefined && savedCredential ? {
+              saved: {
+                masked: detected[1].masked,
+                ...detected[1].writable
+                  ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
+              },
+            } : {}}
+            placeholder={keyPlaceholder}
+            aria-label={t('keyInput')}
+            invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
+            aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
+            required={props.credentialRequired === true || protocolNeedsKeyHere}
+            autoFocus={props.autoFocusCredential === true}
+            disabled={disabled || keyRemoval?.removed === true}
+            onChange={(event) => {
+              // An emptied replacement keeps the saved key; only the clear action stages its removal.
+              setKeyDraft(event.target.value === '' && savedCredential ? undefined : event.target.value)
+              setFailure(undefined)
+            }}
+          />
+          {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
+          {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
+          {shownKeyFailure === undefined
+            ? null
+            : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
+        </div>
+      )
+      /** What both family editors take: the rows, whose layer owns them, and the two writes. */
+      const catalogProps = {
+        models,
+        overridden: modelsOverridden,
+        t,
+        disabled,
+        attempt: refused.attempt,
+        onChange: (next: Record<string, unknown>[]) => {
+          setDraft(current => schema.setPath(current, ['models'], next))
+        },
+        onReset: () => { setDraft(current => schema.deletePath(current, ['models'])) },
+      }
     return (
       <>
         {keylessNativeAuth
@@ -779,119 +817,100 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               {t('keyInput')}
               {authHelp}
             </span>
-            <div className={namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? styles['primaryKeyRow'] : undefined}>
-              <div className={namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? styles['primaryKeyInput'] : undefined}>
-                <ApiKeyInput
-                  t={t}
-                  value={keyText}
-                  {...keyRemoval === undefined && savedCredential ? {
-                    saved: {
-                      masked: detected[1].masked,
-                      ...detected[1].writable
-                        ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
-                    },
-                  } : {}}
-                  placeholder={keyPlaceholder}
-                  aria-label={t('keyInput')}
-                  invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
-                  aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
-                  required={props.credentialRequired === true || protocolNeedsKeyHere}
-                  autoFocus={props.autoFocusCredential === true}
-                  disabled={disabled || keyRemoval?.removed === true}
-                  onChange={(event) => {
-                    // An emptied replacement keeps the saved key; only the clear action stages its removal.
-                    setKeyDraft(event.target.value === '' && savedCredential ? undefined : event.target.value)
-                    setFailure(undefined)
-                  }}
-                />
-                {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
-                {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
-                {shownKeyFailure === undefined
-                  ? null
-                  : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
-              </div>
-              {namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? (
-                KeyStateBadge(
-                  keyStates?.find(s => s.ref === namedRef),
-                  cooldownLabelOf(keyStates?.find(s => s.ref === namedRef), keyStatesAt),
-                  k => t(k),
-                  styles,
-                  namedRef,
-                )
-              ) : null}
-            </div>
-            {namespace.ns === 'llm-pi-ai' && namedRef !== undefined ? (
-              <div className={styles['fallbackKeys']}>
-                {fallbackKeyDrafts.map((slot, i) => {
-                  const savedInfo = slot.ref === undefined ? undefined : props.credentialChecks?.[slot.ref]
-                  const saved = slot.ref !== undefined && savedInfo?.configured === true
-                    ? {
-                        masked: savedInfo.masked,
-                        ...savedInfo.writable === true ? { clear: () => { removeFallbackKey(i) } } : {},
-                      }
-                    : undefined
-                  const state = slot.ref === undefined ? undefined : keyStates?.find(s => s.ref === slot.ref)
-                  const badge = KeyStateBadge(
-                    state,
-                    cooldownLabelOf(state, keyStatesAt),
-                    k => t(k),
-                    styles,
-                    slot.ref,
-                  )
-                  return (
-                    <div
-                      key={i}
-                      className={dragOverIndex === i ? `${styles['fallbackKeyRow']} ${styles['fallbackKeyRow_dropTarget']}` : styles['fallbackKeyRow']}
-                      onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dragOverIndex !== i) setDragOverIndex(i) }}
-                      onDragLeave={() => { if (dragOverIndex === i) setDragOverIndex(undefined) }}
-                      onDrop={(event) => {
-                        event.preventDefault()
-                        const from = Number(event.dataTransfer.getData('text/plain'))
-                        reorderFallbackKey(from, i)
-                        setDragOverIndex(undefined)
-                      }}
-                    >
-                      <ApiKeyInput
-                        t={t}
-                        value={slot.value}
-                        {...saved === undefined ? {} : { saved }}
-                        placeholder={t('keyPlaceholder')}
-                        aria-label={`${t('fallbackKeys')} ${i + 1}`}
-                        invalid={slot.value.length > 0 && apiKeyFailure(slot.value) !== undefined}
-                        disabled={disabled}
-                        onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
-                      />
-                      {badge}
-                      <span
-                        className={styles['fallbackKeyDrag']}
-                        aria-hidden="true"
-                        title={t('fallbackKeyDrag')}
-                        draggable={!disabled}
-                        onDragStart={(event) => {
-                          event.dataTransfer.effectAllowed = 'move'
-                          event.dataTransfer.setData('text/plain', String(i))
+              {namespace.ns === 'llm-pi-ai' ? (
+                <div className={styles['keyGrid']}>
+                  <div className={styles['keyGridHeader']} aria-hidden="true">
+                    <span />
+                    <span>{'#'}</span>
+                    <span>{t('keyColKey')}</span>
+                    <span>{t('keyColActions')}</span>
+                    <span>{t('keyColStatus')}</span>
+                    <span className={styles['keyColTimer']}>{t('keyColTimer')}</span>
+                    <span className={styles['keyColCount']}>{t('keyColCount')}</span>
+                  </div>
+                  <div className={styles['keyRow']}>
+                    <span className={styles['keyColDrag']} aria-hidden="true" />
+                    <span className={`${styles['keyColIndex']} ${styles['keyColIndex_primary']}`}>1</span>
+                    <div className={styles['keyColValue']}>{keyInputBlock}</div>
+                    <span className={styles['keyColActions']} />
+                    <span className={styles['keyColStatus']}>
+                      {keyStatusPill(primaryKeyState, true, k => t(k), styles)}
+                    </span>
+                    <span className={styles['keyColTimer']}>{cooldownLabelOf(primaryKeyState, keyStatesAt) ?? '—'}</span>
+                    <span className={styles['keyColCount']}>{primaryKeyState?.requests !== undefined ? primaryKeyState.requests : '—'}</span>
+                  </div>
+                  {namedRef !== undefined ? (<>
+                  {fallbackKeyDrafts.map((slot, i) => {
+                    const savedInfo = slot.ref === undefined ? undefined : props.credentialChecks?.[slot.ref]
+                    const saved = slot.ref !== undefined && savedInfo?.configured === true
+                      ? {
+                          masked: savedInfo.masked,
+                          ...savedInfo.writable === true ? { clear: () => { removeFallbackKey(i) } } : {},
+                        }
+                      : undefined
+                    const state = slot.ref === undefined ? undefined : keyStates?.find(s => s.ref === slot.ref)
+                    return (
+                      <div
+                        key={i}
+                        className={dragOverIndex === i ? `${styles['keyRow']} ${styles['keyRow_dropTarget']}` : styles['keyRow']}
+                        onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dragOverIndex !== i) setDragOverIndex(i) }}
+                        onDragLeave={() => { if (dragOverIndex === i) setDragOverIndex(undefined) }}
+                        onDrop={(event) => {
+                          event.preventDefault()
+                          const from = Number(event.dataTransfer.getData('text/plain'))
+                          reorderFallbackKey(from, i)
+                          setDragOverIndex(undefined)
                         }}
-                      >⋮⋮</span>
-                      {saved === undefined ? (
-                        <button
-                          type="button"
-                          className={styles['fallbackKeyRemove']}
-                          aria-label={t('fallbackKeyRemove')}
-                          disabled={disabled}
-                          onClick={() => { removeFallbackKey(i) }}
-                        >×</button>
-                      ) : null}
-                    </div>
-                  )
-                })}
-                <button
-                  type="button"
-                  className={styles['fallbackKeyAdd']}
-                  disabled={disabled}
-                  onClick={() => { addFallbackKey() }}
-                >+ {t('fallbackKeyAdd')}</button>
-              </div>
-            ) : null}
+                      >
+                        <span
+                          className={styles['keyColDrag']}
+                          aria-hidden="true"
+                          title={t('fallbackKeyDrag')}
+                          draggable={!disabled}
+                          onDragStart={(event) => {
+                            event.dataTransfer.effectAllowed = 'move'
+                            event.dataTransfer.setData('text/plain', String(i))
+                          }}
+                        >⋮⋮</span>
+                        <span className={styles['keyColIndex']}>{i + 1}</span>
+                        <div className={styles['keyColValue']}>
+                          <ApiKeyInput
+                            t={t}
+                            value={slot.value}
+                            {...saved === undefined ? {} : { saved }}
+                            placeholder={t('keyPlaceholder')}
+                            aria-label={`${t('fallbackKeys')} ${i + 1}`}
+                            invalid={slot.value.length > 0 && apiKeyFailure(slot.value) !== undefined}
+                            disabled={disabled}
+                            onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
+                          />
+                        </div>
+                        <span className={styles['keyColActions']}>
+                          {saved === undefined ? (
+                            <button
+                              type="button"
+                              className={styles['fallbackKeyRemove']}
+                              aria-label={t('fallbackKeyRemove')}
+                              disabled={disabled}
+                              onClick={() => { removeFallbackKey(i) }}
+                            >×</button>
+                          ) : null}
+                        </span>
+                        <span className={styles['keyColStatus']}>{keyStatusPill(state, false, k => t(k), styles)}</span>
+                        <span className={styles['keyColTimer']}>{cooldownLabelOf(state, keyStatesAt) ?? '—'}</span>
+                        <span className={styles['keyColCount']}>{state?.requests !== undefined ? state.requests : '—'}</span>
+                      </div>
+                    )
+                  })}
+                  <button
+                    type="button"
+                    className={styles['fallbackKeyAdd']}
+                    disabled={disabled}
+                    onClick={() => { addFallbackKey() }}
+                  >+ {t('fallbackKeyAdd')}</button>
+                  </>) : null}
+                </div>
+              ) : <div>{keyInputBlock}</div>}
           </div>}
         {props.credentialOnly === true
           ? null
