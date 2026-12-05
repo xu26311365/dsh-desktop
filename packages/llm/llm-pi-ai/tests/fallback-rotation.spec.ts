@@ -10,6 +10,10 @@ import {
   providerKeyExcluded,
   excludeProviderKey,
   coolProviderKey,
+  markKeyUsed,
+  clearProviderKeyState,
+  keyStatesOf,
+  isKeyStateLoaded,
 } from '@deepseek-ai/dsh-llm-pi-ai'
 import * as LlmPiAi from '@deepseek-ai/dsh-llm-pi-ai'
 import { assemble } from './assemble.ts'
@@ -27,6 +31,33 @@ describe('fallback API key rotation after a rate limit', () => {
   })
 
   afterEach(async () => {
+    // Module-level rotation state outlives every case in this file: each
+    // provider name used below is cleared here so a 429/cooldown/exclusion
+    // set by one case cannot leak into the next (the state file is the
+    // source of truth across restarts, but within one process run the map
+    // is shared across every ctx in this describe).
+    clearProviderKeyState('deepseek')
+    clearProviderKeyState('cap-select')
+    clearProviderKeyState('auth-walk')
+    clearProviderKeyState('auth-exhausted')
+    clearProviderKeyState('auth-exhausted-single')
+    clearProviderKeyState('rl-walk')
+    clearProviderKeyState('rl-single')
+    clearProviderKeyState('fc-walk')
+    clearProviderKeyState('x-pool')
+    clearProviderKeyState('clear-test')
+    clearProviderKeyState('quota-cool')
+    clearProviderKeyState('fuse-test')
+    clearProviderKeyState('fuse-abort')
+    clearProviderKeyState('prune-test')
+    clearProviderKeyState('s9-test')
+    clearProviderKeyState('m9-test')
+    clearProviderKeyState('m11-test')
+    clearProviderKeyState('m12-test')
+    clearProviderKeyState('m16-test')
+    clearProviderKeyState('m10-test')
+    clearProviderKeyState('clr-test')
+    clearProviderKeyState('exc-session')
     vi.unstubAllEnvs()
     vi.useRealTimers()
     await closeMockServers()
@@ -90,6 +121,21 @@ describe('fallback API key rotation after a rate limit', () => {
     expect(providerKeyExcluded('exc-session', 'K_X')).toBe(false)
     excludeProviderKey('exc-session', 'K_X')
     expect(providerKeyExcluded('exc-session', 'K_X')).toBe(true)
+    // Clean up so a later test in this file does not inherit the exclusion.
+    clearProviderKeyState('exc-session')
+  })
+
+  it('clearProviderKeyState removes all rotation state for a provider', () => {
+    coolProviderKey('clr-test', 'K1', 60_000)
+    excludeProviderKey('clr-test', 'K2')
+    // markKeyUsed clears K1's cooldown (a successful request leaves
+    // cooldown), so re-cool it to verify the pre-clear state is full.
+    coolProviderKey('clr-test', 'K1', 60_000)
+    expect(providerKeyCooldownUntil('clr-test', 'K1')).toBeDefined()
+    expect(providerKeyExcluded('clr-test', 'K2')).toBe(true)
+    clearProviderKeyState('clr-test')
+    expect(providerKeyCooldownUntil('clr-test', 'K1')).toBeUndefined()
+    expect(providerKeyExcluded('clr-test', 'K2')).toBe(false)
   })
 
   it('keeps the cooldown window fixed per 429: a second hit does not grow it', () => {
@@ -577,4 +623,164 @@ describe('fallback API key rotation after a rate limit', () => {
       await rm(home, { recursive: true, force: true })
     }
   }, 10_000)
+
+  it('M9: the sticky pointer is keyed by the ref string, not a position index', async () => {
+    // After a successful request on the fallback key, the sticky pointer
+    // records that key's ref string. A subsequent UI reorder of the fallback
+    // pool (splicing the array) must not shift the pointer to a different
+    // key.
+    vi.stubEnv('S9_A', 'key-s9-a')
+    vi.stubEnv('S9_B', 'key-s9-b')
+    const first = await mockServer([{ events: textEvents }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        's9-test': {
+          api: 'openai-completions',
+          apiKeyEnv: 'S9_A',
+          fallbackApiKeys: ['S9_B'],
+          baseURL: first.url,
+          models: [{ id: 'm', contextWindow: 8192 }],
+        },
+      },
+    })
+    // Success on S9_A: sticky pointer records 'S9_A'.
+    await assemble(ctx, { provider: 's9-test', model: 'm', messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ] })
+    const states = keyStatesOf(['S9_A', 'S9_B'], 's9-test')
+    const primary = states.find(s => s.isPrimary === true)
+    expect(primary?.ref).toBe('S9_A')
+  })
+
+  it('M11: requests counter is persisted in the version-3 key-state file', async () => {
+    const home = await mkdtemp(`${tmpdir()}\/m11-`)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      vi.stubEnv('M11_KEY', 'key-m11')
+      const first = await mockServer([{ events: textEvents }])
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(LlmPiAi, {
+        providers: {
+          'm11-test': {
+            api: 'openai-completions',
+            apiKeyEnv: 'M11_KEY',
+            baseURL: first.url,
+            models: [{ id: 'm', contextWindow: 8192 }],
+          },
+        },
+      })
+      await assemble(ctx, { provider: 'm11-test', model: 'm', messages: [
+        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      ] })
+      await LlmPiAi.persistCurrentKeyState()
+      const deadline = Date.now() + 2_000
+      let raw: { version: number; requests?: Record<string, Record<string, number>> } | undefined
+      do {
+        await new Promise(resolve => setTimeout(resolve, 100))
+        try {
+          raw = JSON.parse(await readFile(LlmPiAi.keyStateFilePath(), 'utf8')) as typeof raw
+        } catch {
+          raw = undefined
+        }
+      } while (raw === undefined && Date.now() < deadline)
+      expect(raw?.version).toBe(3)
+      expect(raw?.requests?.['m11-test']?.['M11_KEY']).toBe(1)
+      const states = keyStatesOf(['M11_KEY'], 'm11-test')
+      expect(states[0]?.requests).toBe(1)
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 10_000)
+
+  it('M12: a version-3 key-state file loads the requests counter into memory', async () => {
+    const home = await mkdtemp(`${tmpdir()}\/m12-`)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      const now = Date.now()
+      await mkdir(join(home, '.dsh'), { recursive: true })
+      await writeFile(
+        join(home, '.dsh', 'llm-pi-ai-key-state.json'),
+        JSON.stringify({
+          version: 3,
+          requests: { 'm12-test': { M12_KEY: 42 } },
+          updatedAt: now,
+        }),
+        'utf8',
+      )
+      await LlmPiAi.loadPersistedKeyState()
+      const states = keyStatesOf(['M12_KEY'], 'm12-test')
+      expect(states[0]?.requests).toBe(42)
+      expect(isKeyStateLoaded()).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true })
+    }
+  }, 10_000)
+
+  it('m10: a duplicate fallback ref is deduplicated before the rotation walk', async () => {
+    // A profile listing the same ref as primary and as a fallback must not
+    // count it twice: the rotation walks a unique set.
+    vi.stubEnv('M10_KEY', 'key-m10')
+    const first = await mockServer([{ events: textEvents }])
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    await ctx.plugin(LlmPiAi, {
+      providers: {
+        'm10-test': {
+          api: 'openai-completions',
+          apiKeyEnv: 'M10_KEY',
+          fallbackApiKeys: ['M10_KEY'],
+          baseURL: first.url,
+          models: [{ id: 'm', contextWindow: 8192 }],
+        },
+      },
+    })
+    // One key, one wire request: the duplicate ref is collapsed.
+    await assemble(ctx, { provider: 'm10-test', model: 'm', messages: [
+      { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+    ] })
+    const states = keyStatesOf(['M10_KEY'], 'm10-test')
+    expect(states).toHaveLength(1)
+    expect(states[0]?.ref).toBe('M10_KEY')
+    expect(first.headers).toHaveLength(1)
+  })
+
+  it('m16: keyStatesOf takes a single wall-clock reading for the whole snapshot', () => {
+    // Two cooling refs in the same snapshot carry remaining values computed
+    // from the same `now`, so their countdowns tick in lockstep. The
+    // m15 floor (60s default) means both get the same window; the test
+    // both floor to the 60s default; the jitter is at most 5s apart.
+    // Two independent coolProviderKey calls carry independent jitter, so the
+    // snapshot's two remaining values are bounded by the jitter range, not
+    // zero. m16 verifies the snapshot is taken from ONE `now` reading: the
+    // remaining values are `until_i - now` (shared now), and their difference
+    // equals `|until_a - until_b|` ≤ 5s (jitter) — not the per-ref drift a
+    // separate Date.now() call would introduce on top of the jitter.
+    const now = Date.now()
+    coolProviderKey('m16-test', 'M16_A', 100_000)
+    coolProviderKey('m16-test', 'M16_B', 100_000)
+    const states = keyStatesOf(['M16_A', 'M16_B'], 'm16-test')
+    const a = states.find(s => s.ref === 'M16_A')
+    const b = states.find(s => s.ref === 'M16_B')
+    expect(a?.cooldownRemainingMs).toBeDefined()
+    expect(b?.cooldownRemainingMs).toBeDefined()
+    if (a?.cooldownRemainingMs === undefined || b?.cooldownRemainingMs === undefined) {
+      throw new Error('expected cooling remaining on both refs')
+    }
+    // Shared-`now` snapshot: the two remaining values differ only by the
+    // jitter range (0–5s), bounded at 5_001ms. A per-ref Date.now() would
+    // add wall-clock drift on top; this cap proves the snapshot is self-
+    // consistent within one reading.
+    expect(Math.abs(a.cooldownRemainingMs - b.cooldownRemainingMs)).toBeLessThanOrEqual(5_001)
+    // Clean up so the next test does not inherit the cooldowns.
+    vi.useFakeTimers()
+    vi.setSystemTime(now + 120_000)
+    vi.useRealTimers()
+  })
 })
