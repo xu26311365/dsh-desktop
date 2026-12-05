@@ -240,7 +240,7 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number,
       // text; a provider that wrote its recovery time into the body instead
       // ("Try again after 10:10:10") is read here, grounded in the zone the
       // route configured, and handed to the key-rotation cooldown.
-      const retryAfterMs = code === 'RATE_LIMIT' ? retryAfterFromText(text, timeZone) : undefined
+      const retryAfterMs = code === 'RATE_LIMIT' || code === QUOTA_EXCEEDED_CODE ? retryAfterFromText(text, timeZone) : undefined
       return {
         kind: 'error',
         failure: {
