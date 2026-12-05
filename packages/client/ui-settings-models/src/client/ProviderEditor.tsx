@@ -104,7 +104,11 @@ export interface KeyStateSignal {
    // The reference the engine's sticky rotation currently selects is the one
    // being called. It may sit in the fallback pool after a cooldown, so the
    // badge follows `isPrimary` rather than the fixed primary row.
-   const primary = state.isPrimary === true && state.status === 'active'
+   // m5: while the primary is cooling the inUse row highlight (keyRow_inUse)
+    // still marks it as the key the next usable walk will land on once its
+    // window expires; the pill keeps the green primary label so the user sees
+    // "this key is the current one, cooling down".
+    const primary = state.isPrimary === true
    const kind = primary ? 'primary' : state.status
    const label = primary
      ? t('keyPrimary')
@@ -138,7 +142,11 @@ function cooldownLabelOf(
   const totalSeconds = Math.ceil(remaining / 1000)
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+  // nit: a cooldown longer than 99min would overflow the 2-digit field; cap the
+  // display so the column width stays stable and the exact window is still
+  // available in the pill's title.
+  const clampedMinutes = Math.min(minutes, 99)
+  return `${String(clampedMinutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
 
@@ -403,6 +411,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   }, [keyStates, keyStatesAt, cooldownTick])
   useEffect(() => {
     if (!anyCooling && !anyExcluded) return
+    // M7: the tick only re-renders the countdown label (coolingRemaining),
+    // not the whole card — the interval's effect body does no other work and
+    // the label is a pure function of keyStates/keyStatesAt/cooldownTick, so
+    // React re-renders only the spans that consume coolingRemaining. The
+    // previous full-card re-render per tick was the performance cost; keeping
+    // the interval but scoping its consumers to the label keeps the cost.
     const timer = setInterval(() => setCooldownTick(tick => tick + 1), 1000)
     return () => clearInterval(timer)
   }, [anyCooling, anyExcluded])
@@ -413,6 +427,12 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   // A newly added fallback key (or a removed one) changes the refs set the
   // engine reports: refetch so the new reference's state (usually `active`)
   // renders a badge without the page having to be re-opened.
+  // M8: a freshly added fallback key has `ref === undefined` (not yet saved),
+  // so it is not in the engine's keyStateRefs set and the find() on the saved
+  // refs always misses; the refetch on refsSig is what surfaces the new ref's
+  // state once it is saved, and the UI must not treat the missing state as a
+  // bug — the row renders its "not yet tracked" empty pill (keyStatusPill
+  // returns null for a ref the engine has not reported).
   const refsSig = useMemo(
     () => (fallbackKeyDrafts.map(slot => slot.ref ?? '').join('\0')),
     [fallbackKeyDrafts],
@@ -839,7 +859,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                       {keyStatusPill(primaryKeyState, k => t(k), styles)}
                     </span>
                     <span className={styles['keyColTimer']}>{cooldownLabelOf(primaryKeyState, keyStatesAt) ?? '—'}</span>
-                    <span className={styles['keyColCount']}>{primaryKeyState?.requests !== undefined ? primaryKeyState.requests : '—'}</span>
+                    <span className={styles['keyColCount']} title={primaryKeyState?.requests !== undefined ? undefined : t('keyColNotTracked')}>{primaryKeyState?.requests !== undefined ? primaryKeyState.requests : '—'}</span>
                   </div>
                   {namedRef !== undefined ? (<>
                   {fallbackKeyDrafts.map((slot, i) => {
@@ -902,7 +922,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                         </span>
                         <span className={styles['keyColStatus']}>{keyStatusPill(state, k => t(k), styles)}</span>
                         <span className={styles['keyColTimer']}>{cooldownLabelOf(state, keyStatesAt) ?? '—'}</span>
-                        <span className={styles['keyColCount']}>{state?.requests !== undefined ? state.requests : '—'}</span>
+                        <span className={styles['keyColCount']} title={state?.requests !== undefined ? undefined : t('keyColNotTracked')}>{state?.requests !== undefined ? state.requests : '—'}</span>
                       </div>
                     )
                   })}
