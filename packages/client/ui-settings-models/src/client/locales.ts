@@ -83,7 +83,8 @@ export const en = {
   keyColActions: 'Actions',
   keyColStatus: 'Status',
   keyColTimer: 'Cooldown',
-  keyColCount: 'Requests',
+  keyColCount: 'Requests',  keyColNotTracked: 'Not tracked yet',
+
   copyKey: 'Copy API key',
   authHelp: 'Authentication details',
   customized: 'Advanced settings',
@@ -296,7 +297,8 @@ export const zh: { [Key in keyof typeof en]: string } = {
   keyColActions: '操作',
   keyColStatus: '状态',
   keyColTimer: '倒计时',
-  keyColCount: '请求',
+  keyColCount: '请求',  keyColNotTracked: '尚未记录',
+
   copyKey: '复制 API 密钥',
   authHelp: '认证说明',
   customized: '高级设置',
@@ -629,7 +631,8 @@ export const ja = {
   'keyColActions': '操作',
   'keyColStatus': '状態',
   'keyColTimer': 'クールダウン',
-  'keyColCount': 'リクエスト',
+  'keyColCount': 'リクエスト',  'keyColNotTracked': '未記録',
+
   'copyKey': 'APIキーをコピー',
 } satisfies Record<keyof typeof en, string>
 
@@ -716,7 +719,8 @@ export const es = {
   keyColActions: 'Acciones',
   keyColStatus: 'Estado',
   keyColTimer: 'Enfriamiento',
-  keyColCount: 'Solicitudes',
+  keyColCount: 'Solicitudes',  keyColNotTracked: 'Aún no registrado',
+
   copyKey: 'Copiar clave API',
   authHelp: 'Detalles de autenticación',
   customized: 'Configuración avanzada',
@@ -926,7 +930,8 @@ export const fr = {
   keyColActions: 'Actions',
   keyColStatus: 'État',
   keyColTimer: 'Refroidissement',
-  keyColCount: 'Requêtes',
+  keyColCount: 'Requêtes',  keyColNotTracked: 'Pas encore suivi',
+
   copyKey: 'Copier la clé API',
   authHelp: "Détails d'authentification",
   customized: 'Paramètres avancés',
@@ -1136,7 +1141,8 @@ export const de = {
   keyColActions: 'Aktionen',
   keyColStatus: 'Status',
   keyColTimer: 'Abkühlung',
-  keyColCount: 'Anfragen',
+  keyColCount: 'Anfragen',  keyColNotTracked: 'Noch nicht erfasst',
+
   copyKey: 'API-Schlüssel kopieren',
   authHelp: 'Authentifizierungsdetails',
   customized: 'Erweiterte Einstellungen',
@@ -1346,7 +1352,8 @@ export const ru = {
   keyColActions: 'Действия',
   keyColStatus: 'Статус',
   keyColTimer: 'Остывание',
-  keyColCount: 'Запросов',
+  keyColCount: 'Запросов',  keyColNotTracked: 'Пока не отслеживается',
+
   copyKey: 'Копировать ключ API',
   authHelp: 'Детали аутентификации',
   customized: 'Дополнительные настройки',
@@ -1556,7 +1563,8 @@ export const pt = {
   keyColActions: 'Ações',
   keyColStatus: 'Estado',
   keyColTimer: 'Resfriamento',
-  keyColCount: 'Solicitações',
+  keyColCount: 'Solicitações',  keyColNotTracked: 'Ainda não rastreado',
+
   copyKey: 'Copiar chave API',
   authHelp: 'Detalhes de autenticação',
   customized: 'Configurações avançadas',
