@@ -1346,6 +1346,12 @@ select.input {
   outline-offset: 2px;
 }
 
+/* The row the engine's sticky rotation currently selects: a subtle tinted
+   band so the in-use key reads at a glance, distinct from a plain status dot. */
+.keyRow_inUse {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);
+}
+
 /* Drag handle, the row's first column. */
 .keyColDrag {
   display: flex;
