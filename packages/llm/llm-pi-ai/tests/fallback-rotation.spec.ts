@@ -57,6 +57,13 @@ describe('fallback API key rotation after a rate limit', () => {
     clearProviderKeyState('m10-test')
     clearProviderKeyState('clr-test')
     clearProviderKeyState('exc-session')
+    clearProviderKeyState('d5-pool')
+    clearProviderKeyState('d3-flat')
+    clearProviderKeyState('d3-nest')
+    clearProviderKeyState('d3-bad')
+    clearProviderKeyState('d3-null')
+    clearProviderKeyState('d4-v1')
+    clearProviderKeyState('d6-pool')
     vi.unstubAllEnvs()
     vi.useRealTimers()
     await closeMockServers()
@@ -782,4 +789,119 @@ describe('fallback API key rotation after a rate limit', () => {
     vi.setSystemTime(now + 120_000)
     vi.useRealTimers()
   })
+
+  it('D5: a fully-cooled pool still reports the next walk target as the primary', () => {
+    // D5: while every reference is cooling the walk still re-settles on one of
+    // them (strict order), so the state surface must not go blank — the primary
+    // is that reference, and its status stays "cooling".
+    const now = Date.now()
+    coolProviderKey('d5-pool', 'D5_A', 100_000)
+    coolProviderKey('d5-pool', 'D5_B', 100_000)
+    const states = keyStatesOf(['D5_A', 'D5_B'], 'd5-pool')
+    const primary = states.find(s => s.isPrimary === true)
+    expect(primary?.ref).toBe('D5_A')
+    expect(primary?.status).toBe('cooling')
+    // Let the windows run off so the shared map cannot leak into later cases.
+    vi.useFakeTimers()
+    vi.setSystemTime(now + 200_000)
+    vi.useRealTimers()
+  })
+
+  it('D3: the flat sticky pointer loads, and legacy or malformed values never corrupt the walk', async () => {
+    const home = await mkdtemp(`${tmpdir()}\/d3-`)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      const now = Date.now()
+      await mkdir(join(home, '.dsh'), { recursive: true })
+      await writeFile(
+        join(home, '.dsh', 'llm-pi-ai-key-state.json'),
+        JSON.stringify({
+          version: 3,
+          stickyIndex: {
+            'd3-flat': 'D3_B',
+            'd3-nest': { 'd3-nest': 'D3_B' },
+            'd3-bad': 42,
+            'd3-null': null,
+          },
+          updatedAt: now,
+        }),
+        'utf8',
+      )
+      await LlmPiAi.loadPersistedKeyState()
+      // Flat pointer (what this build writes): the pin lands on D3_B.
+      expect(keyStatesOf(['D3_A', 'D3_B'], 'd3-flat').find(s => s.isPrimary === true)?.ref).toBe('D3_B')
+      // Nested pointer (a v3 file written before the flat write): still read.
+      expect(keyStatesOf(['D3_A', 'D3_B'], 'd3-nest').find(s => s.isPrimary === true)?.ref).toBe('D3_B')
+      // Non-string values are ignored: the walk starts at index 0.
+      expect(keyStatesOf(['D3_A', 'D3_B'], 'd3-bad').some(s => s.isPrimary === true)).toBe(false)
+      expect(keyStatesOf(['D3_A', 'D3_B'], 'd3-null').some(s => s.isPrimary === true)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    }
+  }, 10_000)
+
+  it('D4: a version-1 key-state file loads its cooldowns instead of being discarded', async () => {
+    const home = await mkdtemp(`${tmpdir()}\/d4-`)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      const now = Date.now()
+      await mkdir(join(home, '.dsh'), { recursive: true })
+      await writeFile(
+        join(home, '.dsh', 'llm-pi-ai-key-state.json'),
+        JSON.stringify({
+          version: 1,
+          cooled: { 'd4-v1': { D4_KEY: now + 60_000 } },
+          updatedAt: now,
+        }),
+        'utf8',
+      )
+      await LlmPiAi.loadPersistedKeyState()
+      expect(providerKeyCooldownUntil('d4-v1', 'D4_KEY')).toBeDefined()
+    } finally {
+      vi.unstubAllEnvs()
+      await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    }
+  }, 10_000)
+
+  it('D6: a miss over a fully-cooled pool names the cooldown, not "no credential"', async () => {
+    const home = await mkdtemp(`${tmpdir()}\/d6-`)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    try {
+      // Both references carry a cooldown and neither has a stored value: the
+      // walk settles on D6_A, resolves nothing, and must report the cooled pool.
+      clearProviderKeyState('d6-pool')
+      coolProviderKey('d6-pool', 'D6_A', 100_000)
+      coolProviderKey('d6-pool', 'D6_B', 100_000)
+      const first = await mockServer([{ events: textEvents }])
+      const ctx = new Context()
+      await ctx.plugin(LlmRuntime)
+      await ctx.plugin(LlmPiAi, {
+        providers: {
+          'd6-pool': {
+            api: 'openai-completions',
+            apiKeyEnv: 'D6_A',
+            fallbackApiKeys: ['D6_B'],
+            baseURL: first.url,
+            models: [{ id: 'm', contextWindow: 8192 }],
+          },
+        },
+      })
+      const result = await assemble(ctx, { provider: 'd6-pool', model: 'm', messages: [
+        { role: 'user', content: [{ type: 'text', text: 'hi' }] },
+      ] })
+      expect(result.finish).toMatchObject({ kind: 'error', failure: { code: 'MISSING_CREDENTIAL' } })
+      if (result.finish.kind !== 'error') throw new Error('expected an error finish')
+      expect(result.finish.failure.message).toContain('every reference is cooled or excluded')
+      expect(first.headers).toHaveLength(0)
+    } finally {
+      vi.unstubAllEnvs()
+      // The fire-and-forget key-state write may still hold a handle on the
+      // throwaway home when the case ends; retry before giving up.
+      await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    }
+  }, 10_000)
 })

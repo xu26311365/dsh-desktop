@@ -209,12 +209,12 @@ function directoryEntries(
 
 /** Register one generic pi-ai adapter for the routes of its dict and of the provider rows. */
 export function apply(ctx: Context, config: Config): void {
-  // Resume the persisted rotation state (cooldowns, exclusions, fuse) from
-  // disk so a restart does not immediately re-try a recently-cooled key.
-  // m3: the load is awaited so the first request cannot bypass a persisted
-  // cooldown or exclusion (the fire-and-forget `void` allowed a race window
-  // where the first resolveApiKey ran against an empty in-memory map).
-  void loadKeyState().then(() => {
+  // Resume the persisted rotation state (cooldowns, exclusions) from disk so a
+  // restart does not immediately re-try a recently-cooled key. Every credential
+  // resolution awaits this load (see resolveApiKey): a fire-and-forget `void`
+  // left a window where the first request ran against an empty in-memory map
+  // and bypassed a persisted cooldown or exclusion.
+  keyStateLoading = loadKeyState().then(() => {
     keyStateLoaded = true
   })
   ctx.inject(['settings'], (child) => { child.effect(() => child.settings.configure({ auto: false }, ctx.fiber)) })
@@ -264,6 +264,13 @@ export function apply(ctx: Context, config: Config): void {
   })
 
     const resolveApiKey = async (provider: string, profile: ResolvedPiAiProviderProfile): Promise<KeySelection> => {
+      // D1: never walk the maps before the persisted state has landed. Awaiting
+      // the promise unconditionally is correct in both cases: after the load it
+      // is already resolved (one microtask), and a resolveApiKey that somehow
+      // runs before apply() awaits `undefined` (also one tick). keyStateLoaded
+      // alone cannot gate this — the flag flips a microtask after the load
+      // settles, so a request in that window would still see an empty map.
+      await keyStateLoading
       // A profile that names no credential at all defers to pi-ai's
       // provider-native discovery: only its fallback pool is rotated. Once it
       // names one, the primary reference joins the rotation and a miss must
@@ -345,31 +352,38 @@ export function apply(ctx: Context, config: Config): void {
       }
       // A miss with at least one reference fails loud: no ambient fallback,
       // and the references are named so the fix is where to store them.
-      const missReason = settleIndex === -1
-        ? 'no credential is set'
-        : 'every reference is cooled or excluded'
       const joined = refs.join(' or ')
       const excludedNow = refs.filter(ref => mutableState?.excluded.get(ref) === true)
+      const cooledNow = refs.filter(ref => {
+        const until = mutableState?.cooled.get(ref)
+        return until !== undefined && until > now
+      })
+      // D6: the reason must name the actual blocker. The walk returns -1 only
+      // when every reference is excluded by an auth failure; when it settles
+      // but nothing resolved, the blockers are the cooled/excluded subset —
+      // never "no credential is set", which is false whenever the profile
+      // names references and cost the model-discovery surface a misleading
+      // diagnosis while a key was merely cooling.
+      const blocked = excludedNow.length + cooledNow.length
+      const missReason = settleIndex === -1
+        ? 'every reference is excluded after an auth failure'
+        : blocked === refs.length
+          ? 'every reference is cooled or excluded'
+          : 'no usable credential is stored'
       const exclusionNote = excludedNow.length > 0
         ? `; ${excludedNow.join(' or ')} ${excludedNow.length === 1 ? 'is' : 'are'} still excluded after`
         + ' this session\'s auth failure, so rotation skipped them although a value is stored —'
         + ' writing a new value for one of them through the credentials service (the web Models page)'
         + ' clears the exclusion'
         : ''
-      const cooledNow = refs.filter(ref => {
-        const until = mutableState?.cooled.get(ref)
-        return until !== undefined && until > now
-      })
       const cooldownNote = cooledNow.length > 0
         ? `; ${cooledNow.join(' or ')} ${cooledNow.length === 1 ? 'is' : 'are'} still in a cooldown window`
         + ' (rate-limited in this session), so rotation waited out the window rather than re-tripping the limit'
         : ''
       // m2: a miss can also happen when a reference has no stored value at all
       // (settleIndex !== -1 but the walk found only empty slots). The
-      // `no credential is set` reason covers the settleIndex === -1 path
-      // above; when settleIndex !== -1 yet the value is still missing, the
-      // user has configured the reference but the credential store returned
-      // nothing — surface the ref names so the fix is to export or store them.
+      // `no usable credential is stored` reason covers that path; surface the
+      // ref names so the fix is to export or store them.
       const emptyNow = settleIndex !== -1
         ? [refs[settleIndex]!].filter(ref => {
             const stored = credentials !== undefined
@@ -668,12 +682,15 @@ const keyStates = new Map<string, {
 /** The hook that notifies subscribers when a provider's key-state changes (assigned at apply() time). */
 let keyStateNotify: ((provider: string) => void) | undefined
 
-/** m3: whether loadKeyState has completed. Until true, resolveApiKey treats
- *  the in-memory maps as empty (they are, in fact, empty until the load
- *  resolves), which is the safe behavior: a persisted cooldown is not bypassed.
- *  The flag is exported for tests and diagnostics; the read path needs no
- *  gating because an empty map is the correct answer before the load lands. */
+/** m3: whether loadKeyState has completed. resolveApiKey awaits the in-flight
+ *  boot load (`keyStateLoading`) before it reads the maps, so the first request
+ *  cannot bypass a persisted cooldown or exclusion. The flag stays exported for
+ *  tests and diagnostics. */
 let keyStateLoaded: boolean = false
+
+/** The in-flight boot load; every credential resolution awaits it so no request
+ *  walks the empty maps before the persisted state lands. */
+let keyStateLoading: Promise<void> | undefined
 
 /** Export the keyStateLoaded flag for diagnostics and tests. */
 export function isKeyStateLoaded(): boolean {
@@ -714,15 +731,16 @@ function ensureState(provider: string): {
  * it, which is the migration.
  */
 interface PersistedKeyState {
-  version: 2 | 3
+  version: 1 | 2 | 3
   /** provider route name → ref → epoch ms */
   cooled: Record<string, Record<string, number>>
   /** provider route name → ref → epoch ms of last successful use */
   lastUsed: Record<string, Record<string, number>>
   /** provider route name → ref → true when permanently excluded */
   excluded: Record<string, Record<string, boolean>>
-  /** provider route name → ref string the sticky walk started from (M1: survives UI reorder) */
-  stickyIndex: Record<string, Record<string, string>>
+  /** provider route name → ref string the sticky walk started from (M1: survives UI reorder).
+   *  Flat since the D3 write; the loader also accepts the older nested shape and null. */
+  stickyIndex: Record<string, string | Record<string, unknown> | null>
   /** provider route name → ref → cumulative successful request count (v3) */
   requests?: Record<string, Record<string, number>>
   updatedAt: number
@@ -765,17 +783,15 @@ async function loadKeyState(): Promise<void> {
           if (flag) state.excluded.set(ref, true)
         }
       }
-      for (const [provider, refs] of Object.entries((parsed.stickyIndex ?? {}) as Record<string, Record<string, unknown>>)) {
-        const state = ensureState(provider)
-        // v3: the sticky pointer is one string per provider (the ref that
-        // served the last successful request). The inner record is
-        // provider→{[ref]: value}; in v3 the value at refs[provider] is
-        // the sticky ref string. A stale v2 file may carry a nested
-        // Record<ref, number>; only a string value at the flat key is
-        // accepted so a v2 file cannot corrupt the v3 pointer.
-        const stickyRef = refs[provider]
+      // D3: the pointer is one string per provider. A v3 file written before the
+      // flat write nested it one level deeper ({ provider: { provider: ref } });
+      // both shapes are accepted so an upgrade never drops the pin.
+      for (const [provider, value] of Object.entries(parsed.stickyIndex ?? {})) {
+        let stickyRef: unknown
+        if (typeof value === 'string') stickyRef = value
+        else if (value !== null) stickyRef = value[provider]
         if (typeof stickyRef === 'string' && stickyRef.length > 0) {
-          state.stickyIndex.set(provider, stickyRef)
+          ensureState(provider).stickyIndex.set(provider, stickyRef)
         }
       }
       for (const [provider, refs] of Object.entries((parsed.requests ?? {}) as Record<string, Record<string, unknown>>)) {
@@ -788,7 +804,7 @@ async function loadKeyState(): Promise<void> {
       }
       return
     }
-    if (parsed.version === 2) {
+    if (parsed.version === 2 || parsed.version === 1) {
       // v1/v2: no requests field. stickyIndex was already ref-string keyed
       // (the inner map key was the ref, the value was the position index).
       for (const [provider, refs] of Object.entries(parsed.cooled ?? {})) {
@@ -812,9 +828,12 @@ async function loadKeyState(): Promise<void> {
           if (flag) state.excluded.set(ref, true)
         }
       }
-      for (const [provider, refs] of Object.entries((parsed.stickyIndex ?? {}) as Record<string, Record<string, unknown>>)) {
+      for (const [provider, value] of Object.entries(parsed.stickyIndex ?? {})) {
         const state = ensureState(provider)
-        for (const [ref, sticky] of Object.entries(refs)) {
+        // v1/v2 nested the pointer as ref→position index. A flat string value
+        // only exists in v3 files, which the branch above already handled.
+        if (typeof value !== 'object' || value === null) continue
+        for (const [ref, sticky] of Object.entries(value)) {
           if (typeof ref !== 'string' || ref.length === 0) continue
           // v1/v2: the inner value was a position index; migrate to ref-string
           // key. Without the refs order we cannot resolve the position to a
@@ -838,6 +857,10 @@ async function loadKeyState(): Promise<void> {
     // First boot or corrupt file: start with empty state.
   }
 }
+
+/** Monotonic suffix for atomic key-state writes: keeps two rapid fire-and-forget
+ *  writes from sharing one temp name (D2). */
+let persistTmpCounter = 0
 
 /**
  * Persist the current process-wide key state to disk. Called after every
@@ -875,20 +898,29 @@ function persistKeyState(): void {
     if (state.excluded.size > 0) {
       snapshot.excluded[provider] = Object.fromEntries(state.excluded)
     }
-    if (state.stickyIndex.size > 0) {
-      snapshot.stickyIndex[provider] = Object.fromEntries(state.stickyIndex)
-    }
+    // D3: write the pointer flat. Each provider's map holds only its own
+    // provider→ref pair, so Object.fromEntries would have nested a redundant
+    // inner provider key ({ provider: { provider: ref } }); the flat shape is
+    // what the loader's primary branch reads.
+    const stickyRef = state.stickyIndex.get(provider)
+    if (stickyRef !== undefined) snapshot.stickyIndex[provider] = stickyRef
     // M3: persist the requests counter so the UI's "requests" column survives
     // a restart (it was previously in-memory only, contradicting the
     // LlmKeyStateInfo docs that say "(persisted)").
     const requests = snapshot.requests as Record<string, Record<string, number>>
     const reqBucket: Record<string, number> = requests[provider] ?? {}
-    for (const [ref, count] of state.requests) {
-      if (count > 0) reqBucket[ref] = count
-    }
+    // D7: persist zero counts too. A reference that served no request is not
+    // the same as one whose count is unknown, and the UI renders the unknown
+    // case as "—"; dropping zero made a fresh key look untracked after restart.
+    for (const [ref, count] of state.requests) reqBucket[ref] = count
     if (Object.keys(reqBucket).length > 0) requests[provider] = reqBucket
   }
-  const tmp = `${target}.tmp`
+  // D2: a per-call unique temp name. A fixed `${target}.tmp` let two rapid
+  // fire-and-forget writes share one inode — the second writeFile could
+  // interleave with the first rename, and the rename of a name the other call
+  // already moved fails with ENOENT. The pid prefix keeps sibling processes
+  // (multiple dsh windows on one account) from colliding too.
+  const tmp = `${target}.${process.pid}.${persistTmpCounter++}.tmp`
   const dir = dirname(target)
   void mkdir(dir, { recursive: true })
     .then(() => writeFile(tmp, JSON.stringify(snapshot, null, 2), 'utf8'))
@@ -922,15 +954,12 @@ export function getKeyStateSnapshot(): PersistedKeyState {
     if (state.excluded.size > 0) {
       snapshot.excluded[provider] = Object.fromEntries(state.excluded)
     }
-    if (state.stickyIndex.size > 0) {
-      snapshot.stickyIndex[provider] = Object.fromEntries(state.stickyIndex)
-    }
+    const stickyRef = state.stickyIndex.get(provider)
+    if (stickyRef !== undefined) snapshot.stickyIndex[provider] = stickyRef
     for (const [ref, count] of state.requests) {
-      if (count > 0) {
-        let bucket = requests[provider]
-        if (bucket === undefined) { bucket = {}; requests[provider] = bucket }
-        bucket[ref] = count
-      }
+      let bucket = requests[provider]
+      if (bucket === undefined) { bucket = {}; requests[provider] = bucket }
+      bucket[ref] = count
     }
   }
   // m6: prune provider entries that no longer have any live state.
@@ -1114,7 +1143,7 @@ export function clearProviderKeyState(provider: string): void {
 export function keyStatesOf(refs: string[], provider: string): LlmKeyStateInfo[] {
   const state = keyStates.get(provider)
   if (state === undefined || refs.length === 0) {
-    return refs.map(ref => ({ ref, status: 'active' as const }))
+    return refs.map(ref => ({ ref, status: 'active' as const, requests: 0 }))
   }
   // M1: the sticky pointer is keyed by the ref string (the ref that served
   // the last successful request), not by a position index into the refs
@@ -1129,6 +1158,18 @@ export function keyStatesOf(refs: string[], provider: string): LlmKeyStateInfo[]
     for (let offset = 0; offset < refs.length; offset++) {
       const candidate = refs[(sticky + offset) % refs.length]
       if (candidate !== undefined && usableRefs.includes(candidate)) {
+        primaryRef = candidate
+        break
+      }
+    }
+  } else {
+    // D5: the whole pool is cooling (or excluded). The walk then re-settles on
+    // the first non-excluded reference in strict order (see resolveApiKey), so
+    // that is the key the next request lands on — surface it as the primary
+    // instead of leaving the badge blank while the pool is only cooling.
+    for (let offset = 0; offset < refs.length; offset++) {
+      const candidate = refs[(sticky + offset) % refs.length]
+      if (candidate !== undefined && state.excluded.get(candidate) !== true) {
         primaryRef = candidate
         break
       }
@@ -1149,9 +1190,12 @@ export function keyStatesOf(refs: string[], provider: string): LlmKeyStateInfo[]
     if (cooldownUntil !== undefined && entry.status === 'cooling') {
       entry.cooldownRemainingMs = Math.max(0, cooldownUntil - now)
     }
-    if (ref === primaryRef && entry.status === 'active') entry.isPrimary = true
-    const reqCount = state.requests.get(ref) ?? 0
-    if (reqCount > 0) entry.requests = reqCount
+    // D5: a cooling primary stays primary: the rotation really does land there
+    // next (the pool has no live key), and the UI already renders its green
+    // badge as "in use" rather than as a plain cooldown.
+    if (ref === primaryRef) entry.isPrimary = true
+    // D7: always report the count, including zero (see PersistedKeyState above).
+    entry.requests = state.requests.get(ref) ?? 0
     return entry
   })
 }

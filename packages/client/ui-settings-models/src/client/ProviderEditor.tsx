@@ -101,24 +101,26 @@ export interface KeyStateSignal {
    styles: Record<string, string>,
  ): ReactNode {
    if (state === undefined) return null
-   // The reference the engine's sticky rotation currently selects is the one
-   // being called. It may sit in the fallback pool after a cooldown, so the
-   // badge follows `isPrimary` rather than the fixed primary row.
-   // m5: while the primary is cooling the inUse row highlight (keyRow_inUse)
-    // still marks it as the key the next usable walk will land on once its
-    // window expires; the pill keeps the green primary label so the user sees
-    // "this key is the current one, cooling down".
+    // The reference the engine's rotation currently selects is the one being
+    // called. It may sit in the fallback pool after a cooldown, so the badge
+    // follows `isPrimary` rather than the fixed primary row.
+    // D5: when the whole pool is cooling the engine still reports a primary —
+    // the first non-excluded reference the walk re-settles on — so the pill
+    // must not go blank. It says "in use" (green), with a "(cooling)" suffix
+    // when that key is itself inside its window.
     const primary = state.isPrimary === true
-   const kind = primary ? 'primary' : state.status
-   const label = primary
-     ? t('keyPrimary')
-     : t(state.status === 'cooling' ? 'keyStatusCooling' : state.status === 'excluded' ? 'keyStatusExcluded' : 'keyStatusActive')
+    const kind = primary ? 'primary' : state.status
+    const label = primary
+      ? t(state.status === 'cooling' ? 'keyPrimaryCooling' : 'keyPrimary')
+      : t(state.status === 'cooling' ? 'keyStatusCooling' : state.status === 'excluded' ? 'keyStatusExcluded' : 'keyStatusActive')
    const titleParts: string[] = []
    if (primary) titleParts.push(t('keyPrimaryBadge'))
    titleParts.push(label)
-   if (state.requests !== undefined && state.requests > 0) {
-     titleParts.push(`${state.requests} ${t('keyRequests')}`)
-   }
+    // D7: the engine reports the count even at zero; only a state from an older
+    // engine omits it.
+    if (state.requests !== undefined) {
+      titleParts.push(`${state.requests} ${t('keyRequests')}`)
+    }
    const title = titleParts.join(' · ')
    return (
      <span
