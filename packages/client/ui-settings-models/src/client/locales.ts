@@ -84,10 +84,6 @@ export const en = {
   keyColStatus: 'Status',
   keyColTimer: 'Cooldown',
   keyColCount: 'Requests',  keyColNotTracked: 'Not tracked yet',
-  rotationStrategyLabel: { en: 'Rotation' },
-  rotationStrategySticky: { en: 'sticky' },
-  rotationStrategyRoundRobin: { en: 'round-robin' },
-  rotationStrategyLeastUsed: { en: 'least-used' },
 
   copyKey: 'Copy API key',
   authHelp: 'Authentication details',
