@@ -632,10 +632,19 @@ export class PiAiAdapter extends LlmAdapter {
                     // the original 401 finish chunk — the faithful upstream
                     // diagnosis — is surfaced below instead of the rotation's
                     // empty-pool error.
+                    // M2: the landing must be a reference usable right now,
+                    // like the 429 path: a fully-cooled pool re-resolves onto
+                    // a cooled reference by design (the strict-order fallback),
+                    // and re-tripping it would only stack another 401/429 on
+                    // top of the original auth failure.
                     const next = await this.config.resolveApiKey(options.provider, profile)
-                    selection = next
-                    apiKey = next.value
-                    walkToNextKey = true
+                    if (next.ref !== selection.ref
+                      && (next.ref === undefined || this.config.credentialUsable === undefined
+                        || this.config.credentialUsable(options.provider, next.ref))) {
+                      selection = next
+                      apiKey = next.value
+                      walkToNextKey = true
+                    }
                   } catch {
                     // No usable sibling: keep the rejected key's own terminal.
                   }
