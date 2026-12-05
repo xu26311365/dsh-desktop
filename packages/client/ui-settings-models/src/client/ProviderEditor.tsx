@@ -840,26 +840,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               {authHelp}
             </span>
               {namespace.ns === 'llm-pi-ai' ? (
-                    {/* Rotation strategy picker (pi-ai only) */}
-                    <div className={styles['keyGridStrategy']} role="radiogroup" aria-label={t('rotationStrategyLabel')}>
-                      <span className={styles['keyGridStrategyLabel']}>{t('rotationStrategyLabel')}</span>
-                      {(['sticky', 'round-robin', 'least-used'] as const).map(s => {
-                        const checked = (stringAt(draft, 'rotationStrategy') ?? 'sticky') === s
-                        return (
-                          <label key={s} className={checked ? styles['keyGridStrategyOptChecked'] : styles['keyGridStrategyOpt']}>
-                            <input
-                              type="radio"
-                              name="rotationStrategy"
-                              value={s}
-                              checked={checked}
-                              disabled={disabled}
-                              onChange={() => { setField('rotationStrategy', s) }}
-                            />
-                            <span>{s}</span>
-                          </label>
-                        )
-                      })}
-                    </div>
                 <div className={styles['keyGrid']}>
                   <div className={styles['keyGridHeader']} aria-hidden="true">
                     <span />
