@@ -97,12 +97,14 @@ export interface KeyStateSignal {
 
  function keyStatusPill(
    state: LlmKeyStateInfo | undefined,
-   isPrimaryRow: boolean,
    t: T,
    styles: Record<string, string>,
  ): ReactNode {
    if (state === undefined) return null
-   const primary = isPrimaryRow && state.isPrimary === true && state.status === 'active'
+   // The reference the engine's sticky rotation currently selects is the one
+   // being called. It may sit in the fallback pool after a cooldown, so the
+   // badge follows `isPrimary` rather than the fixed primary row.
+   const primary = state.isPrimary === true && state.status === 'active'
    const kind = primary ? 'primary' : state.status
    const label = primary
      ? t('keyPrimary')
@@ -828,13 +830,13 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                     <span className={styles['keyColTimer']}>{t('keyColTimer')}</span>
                     <span className={styles['keyColCount']}>{t('keyColCount')}</span>
                   </div>
-                  <div className={styles['keyRow']}>
+                  <div className={primaryKeyState?.isPrimary === true ? `${styles['keyRow']} ${styles['keyRow_inUse']}` : styles['keyRow']}>
                     <span className={styles['keyColDrag']} aria-hidden="true" />
                     <span className={`${styles['keyColIndex']} ${styles['keyColIndex_primary']}`}>1</span>
                     <div className={styles['keyColValue']}>{keyInputBlock}</div>
                     <span className={styles['keyColActions']} />
                     <span className={styles['keyColStatus']}>
-                      {keyStatusPill(primaryKeyState, true, k => t(k), styles)}
+                      {keyStatusPill(primaryKeyState, k => t(k), styles)}
                     </span>
                     <span className={styles['keyColTimer']}>{cooldownLabelOf(primaryKeyState, keyStatesAt) ?? '—'}</span>
                     <span className={styles['keyColCount']}>{primaryKeyState?.requests !== undefined ? primaryKeyState.requests : '—'}</span>
@@ -852,7 +854,9 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                     return (
                       <div
                         key={i}
-                        className={dragOverIndex === i ? `${styles['keyRow']} ${styles['keyRow_dropTarget']}` : styles['keyRow']}
+                        className={dragOverIndex === i
+                          ? `${styles['keyRow']} ${styles['keyRow_dropTarget']}`
+                          : state?.isPrimary === true ? `${styles['keyRow']} ${styles['keyRow_inUse']}` : styles['keyRow']}
                         onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dragOverIndex !== i) setDragOverIndex(i) }}
                         onDragLeave={() => { if (dragOverIndex === i) setDragOverIndex(undefined) }}
                         onDrop={(event) => {
@@ -896,7 +900,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                             >×</button>
                           ) : null}
                         </span>
-                        <span className={styles['keyColStatus']}>{keyStatusPill(state, false, k => t(k), styles)}</span>
+                        <span className={styles['keyColStatus']}>{keyStatusPill(state, k => t(k), styles)}</span>
                         <span className={styles['keyColTimer']}>{cooldownLabelOf(state, keyStatesAt) ?? '—'}</span>
                         <span className={styles['keyColCount']}>{state?.requests !== undefined ? state.requests : '—'}</span>
                       </div>
