@@ -113,6 +113,17 @@ export interface PiAiProviderProfile {
    * reference the primary credential already names is ignored.
    */
   fallbackApiKeys?: string[]
+
+  /**
+   * Rotation strategy for this route's fallback credential pool.
+   * - `sticky` (default): pin to the reference that served the last
+   *   successful request; switch only on cooldown or exclusion.
+   * - `round-robin`: each success advances to the next reference in
+   *   order, spreading usage evenly across the pool.
+   * - `least-used`: prefer the usable reference with the fewest
+   *   cumulative successful requests; ties break in sticky order.
+   */
+  rotationStrategy?: 'sticky' | 'round-robin' | 'least-used'
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
@@ -389,6 +400,7 @@ const modelOverride: z<PiAiModelOverride> = z.object(modelFields)
 const profile = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
   fallbackApiKeys: z.array(z.string().role('credential-ref')).default([]),
+  rotationStrategy: z.enum(['sticky', 'round-robin', 'least-used']).optional(),
   displayName: z.string(),
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
@@ -598,6 +610,7 @@ export function resolveProfiles(
         ...source.api === undefined ? {} : { api: source.api },
         ...source.baseURL === undefined ? {} : { baseURL: source.baseURL },
         ...source.models === undefined ? {} : { models: source.models },
+  ...(source.rotationStrategy !== undefined ? { rotationStrategy: source.rotationStrategy } : {})
         ...source.modelOverrides === undefined ? {} : { modelOverrides: source.modelOverrides },
         ...source.compat === undefined ? {} : { compat: source.compat },
         defaultInput,
