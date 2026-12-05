@@ -10,7 +10,6 @@ import {
   providerKeyExcluded,
   excludeProviderKey,
   coolProviderKey,
-  markKeyUsed,
   clearProviderKeyState,
   keyStatesOf,
   isKeyStateLoaded,
