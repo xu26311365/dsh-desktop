@@ -1619,3 +1619,33 @@ select.input {
     flex: 1 1 auto;
   }
 }
+
+
+/* Rotation strategy picker */
+.keyGridStrategy {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--surface-border, #e0e0e0);
+  font-size: 12px;
+}
+.keyGridStrategyLabel {
+  color: var(--text-secondary, #666);
+  min-width: 60px;
+}
+.keyGridStrategyOpt {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--text-secondary, #666);
+}
+.keyGridStrategyOptChecked {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: var(--text-primary, #333);
+  font-weight: 600;
+}
