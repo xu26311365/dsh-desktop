@@ -574,10 +574,11 @@ export class LlmRuntime extends TypertRemoteService {
   @Remote
   getKeyStates(provider: string): LlmKeyStateInfo[] {
     const read = this.keyStateReaders.get(provider)
-    return read === undefined ? [] : read().map(state => ({
-      ...state,
-      ...state.cooldownRemainingMs === undefined ? {} : { cooldownRemainingMs: state.cooldownRemainingMs },
-    }))
+    // M10: a plain detached copy — the idempotent spread of
+    // cooldownRemainingMs was a no-op (the first spread already carries it)
+    // and was unreachable under the 100%-coverage gate. A fresh object per
+    // element keeps the @Remote wire shape stable without redundant work.
+    return read === undefined ? [] : read().map(state => ({ ...state }))
   }
 
   /**
