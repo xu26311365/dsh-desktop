@@ -292,38 +292,11 @@ export function apply(ctx: Context, config: Config): void {
       // refs array. A position index breaks when the UI reorders the fallback
       // pool (reorderFallbackKey splices the array and saves) — the pointer
       // would land on a different key than the one it pinned.
-      const strategy = profile?.rotationStrategy ?? 'sticky'
       const stickyRef = mutableState?.stickyIndex.get(provider)
       const sticky = stickyRef !== undefined && refs.includes(stickyRef as CredentialRef)
         ? refs.indexOf(stickyRef as CredentialRef)
         : 0
       const walkRefs = (): number => {
-      // least-used: pick the usable reference with the fewest cumulative
-      // successful requests; ties break in sticky order (deterministic).
-      if (strategy === 'least-used') {
-        let bestIdx = -1
-        let bestReq = Infinity
-        for (let i = 0; i < refs.length; i++) {
-          const ref = refs[i]!
-          if (mutableState?.excluded.get(ref) === true) continue
-          const until = mutableState?.cooled.get(ref)
-          if (until !== undefined && until > now) continue
-          const req = mutableState?.requests.get(ref) ?? 0
-          if (req < bestReq) { bestReq = req; bestIdx = i }
-          else if (req === bestReq && i === sticky) { bestIdx = i }
-        }
-        if (bestIdx !== -1) return bestIdx
-        // all usable cooled: settle on the least-used non-excluded reference
-        bestIdx = -1
-        bestReq = Infinity
-        for (let i = 0; i < refs.length; i++) {
-          const ref = refs[i]!
-          if (mutableState?.excluded.get(ref) === true) continue
-          const req = mutableState?.requests.get(ref) ?? 0
-          if (req < bestReq) { bestReq = req; bestIdx = i }
-        }
-        return bestIdx
-      }
         for (let offset = 0; offset < refs.length; offset++) {
           const index = (sticky + offset) % refs.length
           const ref = refs[index]!
@@ -367,14 +340,7 @@ export function apply(ctx: Context, config: Config): void {
           mutableState = { cooled: new Map(), lastUsed: new Map(), excluded: new Map(), requests: new Map(), stickyIndex: new Map() }
           keyStates.set(provider, mutableState)
         }
-      // round-robin: advance to the next reference; sticky/least-used: pin to the one just used.
-      if (strategy === 'round-robin') {
-        const currentIdx = refs.indexOf(ref)
-        const nextIdx = (currentIdx + 1) % refs.length
-        mutableState.stickyIndex.set(provider, refs[nextIdx]!)
-      } else {
         mutableState.stickyIndex.set(provider, ref)
-      }
         return { hit: true, ref, value: checked.value }
       }
       // A miss with at least one reference fails loud: no ambient fallback,
