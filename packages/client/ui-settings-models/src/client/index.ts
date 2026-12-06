@@ -28,12 +28,14 @@ import { WelcomeNoticeStore } from './welcome-store.ts'
 import { ModelsSettingsStore } from './store.ts'
 import { createModelsOperations } from './operations.ts'
 import { createSettingsSchemaOperations } from './schema-operations.ts'
+import { RequestIdentity, type RequestIdentityInjected, type UserAgentFormValue } from './RequestIdentity.tsx'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { en, ja, es, fr, de, ru, pt, zh, type ModelsKey } from './locales.ts'
 import { WELCOME_NOTICE_SETTINGS_NAMESPACE } from '../onboarding-copy.ts'
 import type { ModelsConfig } from '../types.ts'
 
 export type { ModelsSectionInjected, ModelsSectionProps } from './ModelsSection.tsx'
-export type { ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps } from './slot-contract.ts'
+export type { ModelsFooterOwnerProps, ProviderCardExtrasOwnerProps, RequestIdentityOwnerProps } from './slot-contract.ts'
 export type { ModelsKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
@@ -98,12 +100,34 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
   // Registration-time text (the nav label thunk) and the inject faces share
   // one bound translate; copy freshness rides the locale revision.
   const t = ctx.locale.bind(NS) as ModelsSectionInjected['t']
+   // Pushed key-state rotation signal: a counter bumped by the remote
+   // `llm/key-state-updated` event. The editor's key rows re-read their
+   // states when the counter changes, so a cooldown / exclusion /
+   // rotation step renders without a page reload.
+  const keyStateSignal: import('./ProviderEditor.tsx').KeyStateSignal = (() => {
+    let version = 0
+    const listeners = new Set<() => void>()
+    return {
+      subscribe(fn: () => void): () => void {
+        listeners.add(fn)
+        return () => { listeners.delete(fn) }
+      },
+      getSnapshot(): number {
+        return version
+      },
+      bump(): void {
+        version++
+        listeners.forEach(fn => fn())
+      },
+    }
+  })()
   const injected = (): ModelsSectionInjected => ({
     controller,
     hooks: { snapshot: controller.store },
     operations,
     schema,
     t,
+    keyStateSignal,
   })
   const deepSeekOnboardingInjected = (): DeepSeekOnboardingInjected => ({
     track: (name, attributes) => ctx.get('productAnalytics')?.track(name, attributes),
@@ -120,6 +144,24 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     t,
   })
 
+  // The Request Identity block reads its persisted value and writes it back through the settings transport.
+  const userAgentForm = ctx.configForms.get<UserAgentFormValue>('ui-settings-models')
+  const userAgentStore = createSnapshotStore<string>(userAgentForm.getSnapshot().value?.userAgentOverride ?? '')
+  ctx.effect(() => userAgentForm.subscribe(() => {
+    userAgentStore.set(userAgentForm.getSnapshot().value?.userAgentOverride ?? '')
+  }), 'ui-settings-models: user-agent value')
+  const requestIdentityInjected = (): RequestIdentityInjected => ({
+    hooks: { userAgent: userAgentStore },
+    setUserAgent: async (value) => {
+      await userAgentForm.set('userAgentOverride', value)
+    },
+  })
+  ctx.slots.inject('settings.models.request-identity', () => ctx.slots.register({
+    name: 'settings.models.request-identity',
+    locale: NS,
+    inject: requestIdentityInjected,
+  }, RequestIdentity))
+
   // Pushed invalidations converge every open surface without polling. The
   // configForms injection makes ui-settings activate first, and remote
   // dispatch preserves listener order; its listener therefore starts the
@@ -132,6 +174,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
       ctx.remote.$on('credentials/record-updated', refreshModels),
       ctx.remote.$on('credentials/reference-updated', refreshModels),
       ctx.remote.$on('llm/adapters-updated', refreshModels),
+      ctx.remote.$on('llm/key-state-updated', () => { refreshModels(); keyStateSignal.bump() }),
       ctx.on('connection/reset', refreshModels),
     ]
     return () => {
@@ -149,6 +192,7 @@ export function apply(ctx: ClientContext, config: SyncedConfig<ModelsConfig>): v
     children: {
       'settings.models.provider-card': { kind: 'keyed', scope: 'root' },
       'settings.models.footer': { kind: 'list', scope: 'root' },
+      'settings.models.request-identity': { kind: 'single', scope: 'root' },
     },
   }, ModelsSection))
   if (!nativeShell) ctx.slots.inject('settings.onboarding', () => ctx.slots.register({

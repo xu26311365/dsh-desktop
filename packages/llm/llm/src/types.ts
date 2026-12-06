@@ -28,6 +28,11 @@ declare module '@deepseek-ai/cordis' {
      * @param provider - route whose model catalog changed.
      */
     'llm/models-updated'(provider: string): void
+    /**
+     * Emitted when the rotation state of one provider's credentials changes.
+     * @mode emit
+     */
+    'llm/key-state-updated'(provider: string): void
   }
 }
 
@@ -232,6 +237,24 @@ export interface LlmProviderInfo {
   id: string
   /** Human-readable provider name for selectors and diagnostics. */
   name: string
+}
+
+/** The rotation status of one provider credential reference, for configuration surfaces. */
+export interface LlmKeyStateInfo {
+  /** Credential reference this row describes (the primary env name or a fallback). */
+  ref: string
+  /**
+   * - `active`: usable; the reference has neither cooled nor been rejected.
+   * - `cooling`: rate-limited and waiting out a cooldown.
+   * - `excluded`: rejected for this session (auth failure) and not retried.
+   */
+  status: 'active' | 'cooling' | 'excluded'
+  /** Milliseconds until the cooldown lifts; present only while `cooling`. */
+  cooldownRemainingMs?: number
+  /** The reference this rotation step will pick next (the active pool's LRU head). */
+  isPrimary?: boolean
+  /** Successful requests recorded for this reference (persisted). */
+  requests?: number
 }
 
 /** Merge-extensible provider model modality vocabulary. */

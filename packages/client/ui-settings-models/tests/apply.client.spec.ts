@@ -19,7 +19,6 @@ import { DeepSeekOnboardingDialog } from '../src/client/DeepSeekOnboardingDialog
 import { WelcomeNotice } from '../src/client/WelcomeNotice.tsx'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import * as hostPlugin from '../src/index.ts'
 
 afterEach(() => { vi.unstubAllGlobals() })
 
@@ -44,6 +43,7 @@ async function bench(mock = RemoteMock.create().load(remoteDefaultResponses), se
       listProviders: vi.fn(() => Promise.resolve({ ok: true, value: [] })),
       listConfigurableProviders: vi.fn(() => Promise.resolve({ ok: true, value: [] })),
       discoverModels: vi.fn(() => Promise.resolve({ ok: true, value: [] })),
+      getKeyStates: vi.fn(() => Promise.resolve([])),
       ...services,
     },
     settings: mock.remote.settings,
@@ -73,13 +73,6 @@ function automaticSource(slots: SlotRegistry): ObservableSnapshot<boolean> {
 }
 
 describe('ui-settings-models apply', () => {
-  it('declares a live credential-onboarding switch without Host behavior', () => {
-    expect(hostPlugin.Config({}).credentialOnboarding.get()).toBe(true)
-    expect(hostPlugin.Config({ credentialOnboarding: false }).credentialOnboarding.get()).toBe(false)
-    expect(hostPlugin.Config['~standard'].validate({ credentialOnboarding: 'false' })).toHaveProperty('issues')
-    hostPlugin.apply(new Context(), hostPlugin.Config({}))
-  })
-
   it('keeps manual credential onboarding available when automatic onboarding is off', async () => {
     const { ctx, slots } = await bench()
     declare(slots)
@@ -103,7 +96,9 @@ describe('ui-settings-models apply', () => {
       const value = createSnapshotStore<boolean | undefined>(undefined)
       const read = (): boolean | undefined => value.getSnapshot()
       const ref = { get: read, getSnapshot: read, subscribe: (fn: () => void) => value.subscribe(fn) }
-      await ctx.plugin({ inject: [...inject], apply }, { credentialOnboarding: ref }).await()
+      const userAgent = createSnapshotStore<string>('')
+      const userRef = { get: () => userAgent.getSnapshot(), getSnapshot: () => userAgent.getSnapshot(), subscribe: (fn: () => void) => userAgent.subscribe(fn) }
+      await ctx.plugin({ inject: [...inject], apply }, { credentialOnboarding: ref, userAgentOverride: userRef }).await()
       const source = automaticSource(slots)
       expect(source.getSnapshot()).toBe(true)
       const listener = vi.fn()

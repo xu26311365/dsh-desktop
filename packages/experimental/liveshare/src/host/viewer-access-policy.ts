@@ -103,6 +103,7 @@ const VIEWER_GLOBAL_ROLE: RemoteAccessRole<'global'> = {
     'commands/list',
     'llm/listConfigurableProviders',
     'llm/listProviders',
+    'llm/getKeyStates',
     'session/canOpenWorkspacePath',
     'session/control',
     'session/list',

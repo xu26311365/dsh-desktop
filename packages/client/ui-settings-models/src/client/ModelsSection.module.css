@@ -1285,3 +1285,337 @@ select.input {
     font-size: 16px;
   }
 }
+
+
+/* The key grid: a fixed seven-column template shared by the header and every
+   row (drag, index, credential, actions, status, timer, count), so the
+   columns stay aligned top to bottom. */
+.keyGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.keyGridHeader,
+.keyRow {
+  display: grid;
+  grid-template-columns: 16px 22px minmax(0, 1fr) 32px 72px 40px 32px;
+  gap: 8px;
+  align-items: center;
+}
+
+.keyGridHeader {
+  padding: 0 10px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.keyGridHeader span {
+  text-align: right;
+}
+
+.keyGridHeader span:nth-child(1),
+.keyGridHeader span:nth-child(2) {
+  text-align: center;
+}
+
+.keyGridHeader span:nth-child(3) {
+  text-align: left;
+}
+
+/* One key row: the page's card material, its own grid. */
+.keyRow {
+  padding: 8px 10px;
+  background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 50%, transparent);
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-md);
+}
+
+@media (hover: hover) {
+  .keyRow:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.keyRow_dropTarget {
+  outline: 1.5px dashed var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+/* The row the engine's sticky rotation currently selects: a subtle tinted
+   band so the in-use key reads at a glance, distinct from a plain status dot. */
+.keyRow_inUse {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 8%, transparent);
+}
+
+/* Drag handle, the row's first column. */
+.keyColDrag {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 11px;
+  line-height: 1;
+  user-select: none;
+}
+
+/* The 1-based rotation position: a small framed index, accented for the primary. */
+.keyColIndex {
+  justify-self: center;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.keyColIndex_primary {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 40%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+/* The credential column: the input keeps its own width, the column only clamps it. */
+.keyColValue {
+  min-width: 0;
+}
+
+.keyColActions {
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.keyColStatus {
+  justify-self: end;
+}
+
+/* The state pill: a coloured dot plus the short status word. */
+.keyStatusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.keyStatusPill .keyStatusDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: 0 0 auto;
+}
+
+.keyStatusPill_primary {
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 14%, transparent);
+  color: var(--dsw-alias-state-business-primary);
+}
+
+.keyStatusPill_active {
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 14%, transparent);
+  color: var(--dsw-alias-state-success-primary);
+}
+
+.keyStatusPill_cooling {
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);
+  color: var(--dsw-alias-state-warn-primary);
+}
+
+.keyStatusPill_excluded {
+  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* The countdown and the request count: mono, tabular, right aligned. */
+.keyRow .keyColTimer,
+.keyRow .keyColCount {
+  justify-self: end;
+  font-family: var(--ds-font-family-code);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One fallback key row */
+.fallbackKeyRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.fallbackKeyRow_dropTarget {
+  outline: 1.5px dashed var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+  border-radius: var(--dsw-radius-md);
+}
+
+/* Remove button */
+.fallbackKeyRemove {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .fallbackKeyRemove:hover:not(:disabled) {
+    color: var(--dsw-alias-state-error-primary);
+    border-color: var(--dsw-alias-state-error-primary);
+  }
+}
+
+/* Add fallback key button */
+.fallbackKeyAdd {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  margin-top: 2px;
+}
+@media (hover: hover) {
+  .fallbackKeyAdd:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+/* Request Identity block: the deployment-level User-Agent override under the
+   provider rows. The group sits in the same card material as a provider row
+   so it reads as a settings group, not as a fourth provider. */
+.requestIdentity {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.requestIdentityHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 28px;
+}
+
+.requestIdentityTitle {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.requestIdentityActive {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* The grouped field card: the provider row's frame material. */
+.requestIdentityFieldset {
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  background: var(--dsw-alias-settings-card-fill);
+  border-radius: var(--dsw-radius-xl);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.requestIdentityText {
+  min-width: 0;
+}
+
+.requestIdentityLabel {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.requestIdentityDescription {
+  margin-top: 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.requestIdentityError {
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.requestIdentityControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 400px;
+  min-width: 0;
+}
+
+/* The quick-pick field: the page input's rhythm, editable through its
+   datalist. */
+.requestIdentityInput {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsw-alias-border-l4);
+  border-radius: var(--dsw-radius-md);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+
+.requestIdentityInput:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary);
+}
+
+.requestIdentityInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+@media (max-width: 767px) {
+  .requestIdentityControls {
+    flex: 1 1 auto;
+  }
+}

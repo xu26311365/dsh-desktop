@@ -296,6 +296,10 @@ describe('request-level dynamic profiles', () => {
     const result = await assemble(ctx, { provider: 'openai', model: 'gpt-4.1', messages: [] })
     expect(result.finish.kind).toBe('error')
     expect(server.paths).toEqual(['/v1/responses'])
+    // That expected error settles as a server failure and trips the route's
+    // endpoint fuse; clear it so the follow-up request is not parked behind a
+    // breaker this test does not intend to exercise.
+    LlmPiAi.clearEndpointFuse('openai')
 
     // Reverting to the working configuration re-applies, even though its
     // facts equal the ones the registry already holds.

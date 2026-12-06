@@ -7,7 +7,7 @@
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {
-  LlmDiscoveredModel, LlmModelDiscoveryRequest,
+  LlmDiscoveredModel, LlmKeyStateInfo, LlmModelDiscoveryRequest,
   SettingsNamespaceView, SettingsPathOpView,
 } from '@deepseek-ai/dsh-api-remotes/client'
 
@@ -65,6 +65,13 @@ export interface ModelsOperations {
    * @returns the candidates, or the refusal.
    */
   discoverModels(settingsNs: string, request: LlmModelDiscoveryRequest): Promise<ModelDiscoveryOutcome>
+  /**
+   * The live rotation status of one provider's credential references. A route
+   * whose adapter performs no rotation reports an empty array.
+   * @param provider - provider route to describe.
+   * @returns the per-reference states in rotation order.
+   */
+  getKeyStates(provider: string): Promise<LlmKeyStateInfo[]>
 }
 
 /**
@@ -94,6 +101,10 @@ export function createModelsOperations(ctx: ClientContext): ModelsOperations {
       return response.ok
         ? { kind: 'found', models: response.value }
         : { kind: 'refused', message: response.error.message }
+    },
+    getKeyStates: async (provider) => {
+      const response = await ctx.remote.llm.getKeyStates(provider)
+      return response.ok ? response.value : []
     },
   }
 }
