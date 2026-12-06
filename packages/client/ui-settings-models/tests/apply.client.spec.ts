@@ -96,9 +96,7 @@ describe('ui-settings-models apply', () => {
       const value = createSnapshotStore<boolean | undefined>(undefined)
       const read = (): boolean | undefined => value.getSnapshot()
       const ref = { get: read, getSnapshot: read, subscribe: (fn: () => void) => value.subscribe(fn) }
-      const userAgent = createSnapshotStore<string>('')
-      const userRef = { get: () => userAgent.getSnapshot(), getSnapshot: () => userAgent.getSnapshot(), subscribe: (fn: () => void) => userAgent.subscribe(fn) }
-      await ctx.plugin({ inject: [...inject], apply }, { credentialOnboarding: ref, userAgentOverride: userRef }).await()
+      await ctx.plugin({ inject: [...inject], apply }, { credentialOnboarding: ref }).await()
       const source = automaticSource(slots)
       expect(source.getSnapshot()).toBe(true)
       const listener = vi.fn()

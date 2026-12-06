@@ -2,14 +2,6 @@
 
 /** English strings (the key-set source of truth for this pair). */
 export const en = {
-  'requestIdentity.title': 'Request Identity',
-  'requestIdentity.description': 'The User-Agent sent with requests to model providers. Leave empty to use the launch-time default. Changes take effect on the next request; no restart needed.',
-  'requestIdentity.activeDefault': 'Using the launch-time default',
-  'requestIdentity.activeCustom': 'Active: {value}',
-  'requestIdentity.custom': 'Custom User-Agent',
-  'requestIdentity.placeholder': 'Leave empty for the launch-time default, e.g. Go-http-client/1.1',
-  'requestIdentity.restore': 'Restore',
-  'requestIdentity.error': 'The value contains characters a User-Agent cannot carry, so it was not applied.',
   nav: 'Models',
   deepSeekAccount: 'DeepSeek Account',
   title: 'Models',
@@ -217,14 +209,6 @@ export type ModelsKey = keyof typeof en
 
 /** Chinese strings (same keys as {@link en}). */
 export const zh: { [Key in keyof typeof en]: string } = {
-  'requestIdentity.title': '请求身份',
-  'requestIdentity.description': '发往模型服务商请求时使用的 User-Agent。留空则使用启动时的默认值。改动在下次请求时生效，无需重启。',
-  'requestIdentity.activeDefault': '正在使用启动默认值',
-  'requestIdentity.activeCustom': '当前生效：{value}',
-  'requestIdentity.custom': '自定义 User-Agent',
-  'requestIdentity.placeholder': '留空使用启动默认值，例如 Go-http-client/1.1',
-  'requestIdentity.restore': '还原',
-  'requestIdentity.error': '值含 User-Agent 不允许的字符，未生效。',
   nav: '模型',
   deepSeekAccount: 'DeepSeek 账号',
   title: '模型',
@@ -429,14 +413,6 @@ export const zh: { [Key in keyof typeof en]: string } = {
 
 /** Japanese copy, checked against the English keys. */
 export const ja = {
-  'requestIdentity.title': 'リクエストアイデンティティ',
-  'requestIdentity.description': 'モデルプロバイダーへのリクエストで使う User-Agent。空白にすると起動時のデフォルトを使います。変更は次のリクエストから有効、再起動不要。',
-  'requestIdentity.activeDefault': '起動時のデフォルトを使用しています',
-  'requestIdentity.activeCustom': '現在有効：{value}',
-  'requestIdentity.custom': 'カスタム User-Agent',
-  'requestIdentity.placeholder': 'デフォルトは空白のまま、例：Go-http-client/1.1',
-  'requestIdentity.restore': '復元',
-  'requestIdentity.error': '値が User-Agent で許されない文字を含んでいるため、適用されませんでした。',
   'nav': 'モデル',
   'deepSeekAccount': 'DeepSeekアカウント',
   'title': 'モデル',
@@ -641,14 +617,6 @@ export const ja = {
 
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
-  'requestIdentity.title': 'Identidad de la solicitud',
-  'requestIdentity.description': 'User-Agent que se envía con las peticiones a los proveedores de modelos. Déjalo vacío para usar el valor predeterminado de la puesta en marcha. Los cambios se aplican en la siguiente petición, sin reiniciar.',
-  'requestIdentity.activeDefault': 'Usando el valor predeterminado de la puesta en marcha',
-  'requestIdentity.activeCustom': 'Activo: {value}',
-  'requestIdentity.custom': 'User-Agent personalizado',
-  'requestIdentity.placeholder': 'Déjalo vacío para el valor predeterminado, p. ej. Go-http-client/1.1',
-  'requestIdentity.restore': 'Restaurar',
-  'requestIdentity.error': 'El valor contiene caracteres no válidos para un User-Agent, por lo que no se aplicó.',
   nav: 'Modelos',
   deepSeekAccount: 'Cuenta DeepSeek',
   title: 'Modelos',
@@ -853,14 +821,6 @@ export const es = {
 
 /** French dictionary, checked against the English keys. */
 export const fr = {
-  'requestIdentity.title': 'Identité de la requête',
-  'requestIdentity.description': 'User-Agent envoyé avec les requêtes vers les fournisseurs de modèles. Laissez vide pour utiliser la valeur par défaut du démarrage. Les modifications prennent effet à la requête suivante, sans redémarrage.',
-  'requestIdentity.activeDefault': 'Valeur par défaut du démarrage en cours d’utilisation',
-  'requestIdentity.activeCustom': 'Effectif : {value}',
-  'requestIdentity.custom': 'User-Agent personnalisé',
-  'requestIdentity.placeholder': 'Laissez vide pour la valeur par défaut, par ex. Go-http-client/1.1',
-  'requestIdentity.restore': 'Rétablir',
-  'requestIdentity.error': 'La valeur contient des caractères non autorisés dans un User-Agent ; elle n’a pas été appliquée.',
   nav: 'Modèles',
   deepSeekAccount: 'Compte DeepSeek',
   title: 'Modèles',
@@ -1065,14 +1025,6 @@ export const fr = {
 
 /** German dictionary, checked against the English keys. */
 export const de = {
-  'requestIdentity.title': 'Request-Identität',
-  'requestIdentity.description': 'User-Agent für Anfragen an die Modellanbieter. Leer lassen, um den Startwert zu verwenden. Änderungen wirken bei der nächsten Anfrage, ohne Neustart.',
-  'requestIdentity.activeDefault': 'Startwert wird verwendet',
-  'requestIdentity.activeCustom': 'Aktiv: {value}',
-  'requestIdentity.custom': 'Benutzerdefinierter User-Agent',
-  'requestIdentity.placeholder': 'Leer lassen für Startwert, z. B. Go-http-client/1.1',
-  'requestIdentity.restore': 'Wiederherstellen',
-  'requestIdentity.error': 'Der Wert enthält Zeichen, die ein User-Agent nicht tragen kann; er wurde nicht angewendet.',
   nav: 'Modelle',
   deepSeekAccount: 'DeepSeek-Konto',
   title: 'Modelle',
@@ -1277,14 +1229,6 @@ export const de = {
 
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
-  'requestIdentity.title': 'Идентичность запроса',
-  'requestIdentity.description': 'User-Agent для запросов к поставщикам моделей. Оставьте пустым, чтобы использовать значение по умолчанию при запуске. Изменения вступают в силу со следующего запроса, перезапуск не требуется.',
-  'requestIdentity.activeDefault': 'Используется значение по умолчанию',
-  'requestIdentity.activeCustom': 'Действует: {value}',
-  'requestIdentity.custom': 'Пользовательский User-Agent',
-  'requestIdentity.placeholder': 'Оставьте пустым для значения по умолчанию, например Go-http-client/1.1',
-  'requestIdentity.restore': 'Восстановить',
-  'requestIdentity.error': 'Значение содержит недопустимые для User-Agent символы и не применено.',
   nav: 'Модели',
   deepSeekAccount: 'DeepSeek Аккаунт',
   title: 'Модели',
@@ -1489,14 +1433,6 @@ export const ru = {
 
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
-  'requestIdentity.title': 'Identidade da requisição',
-  'requestIdentity.description': 'User-Agent enviado nas requisições aos provedores de modelos. Deixe vazio para usar o padrão da inicialização. As alterações valem a partir da próxima requisição, sem reiniciar.',
-  'requestIdentity.activeDefault': 'Usando o padrão da inicialização',
-  'requestIdentity.activeCustom': 'Ativo: {value}',
-  'requestIdentity.custom': 'User-Agent personalizado',
-  'requestIdentity.placeholder': 'Deixe vazio para o padrão, ex. Go-http-client/1.1',
-  'requestIdentity.restore': 'Restaurar',
-  'requestIdentity.error': 'O valor contém caracteres inválidos para um User-Agent e não foi aplicado.',
   nav: 'Modelos',
   deepSeekAccount: 'DeepSeek Conta',
   title: 'Modelos',
