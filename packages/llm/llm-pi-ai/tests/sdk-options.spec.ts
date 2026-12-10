@@ -27,7 +27,7 @@ function gatewayAdapter(): PiAiAdapter {
         models: [{ id: 'local-model', contextWindow: 8192, maxTokens: 1024 }],
       },
     }),
-    resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key' }),
+    resolveApiKey: () => Promise.resolve('test-key'),
     auth: memoryAuth(),
   })
 }

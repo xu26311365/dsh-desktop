@@ -106,13 +106,6 @@ export type {
 export interface PiAiProviderProfile {
   /** Credential reference (environment-variable name) resolved per request through `ctx.credentials`. */
   apiKeyEnv?: string
-  /**
-   * Fallback credential references tried when the route's credential is
-   * rate-limited: each names a stored key the adapter rotates through after
-   * a 429, skipping whichever is cooling. Order is the rotation order, and a
-   * reference the primary credential already names is ignored.
-   */
-  fallbackApiKeys?: string[]
   /** Name shown by configuration surfaces; defaults to the route key. */
   displayName?: string
   /**
@@ -218,26 +211,17 @@ export interface PiAiProviderProfile {
   requestImageMaxBytes?: number
   /** Provider-owned model-request retry policy; omission uses normal mode with five retries. */
   retryPolicy?: RetryPolicyConfig
-  /**
-   * IANA time zone the route's provider reports 429 recovery times in, used
-   * to interpret a body hint such as "Try again after 10:10:10". Omission
-   * (or "UTC") reads the clock in UTC; a hint the chosen zone cannot ground
-   * within the next 24 hours is dropped in favor of the default base.
-   */
-  keyStateTimezone?: string
 }
 
 /** Validated profile with its route stamped and every adapter-owned default resolved. */
 export interface ResolvedPiAiProviderProfile
-  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName' | 'requestImageMaxBytes' | 'fallbackApiKeys'> {
+  extends Omit<PiAiProviderProfile, 'apiKeyEnv' | 'retryPolicy' | 'models' | 'displayName' | 'requestImageMaxBytes'> {
   /** Harness route key and the `Models` collection key (the configuration dict key). */
   provider: string
   /** Resolved display name for selectors and configuration surfaces. */
   displayName: string
   /** Validated credential reference, when one is configured. */
   apiKeyEnv?: CredentialRef
-  /** Rotation order for the route's fallback credential references; empty when none are set. */
-  fallbackApiKeys?: readonly CredentialRef[]
   /** Positive finite provider-idle interval after defaulting. */
   streamIdleTimeoutMs: number
   /** Positive request-level base64 image payload bound after defaulting. */
@@ -388,7 +372,6 @@ const modelOverride: z<PiAiModelOverride> = z.object(modelFields)
 
 const profile = z.object({
   apiKeyEnv: z.string().role('credential-ref'),
-  fallbackApiKeys: z.array(z.string().role('credential-ref')).default([]),
   displayName: z.string(),
   api: z.union(supportedProtocols()),
   baseURL: z.string(),
@@ -414,7 +397,6 @@ const profile = z.object({
   requestImageMaxDimension: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   requestImageMaxBytes: z.number().step(1).min(1).max(Number.MAX_SAFE_INTEGER),
   retryPolicy: RetryPolicySchema,
-  keyStateTimezone: z.string(),
 })
 
 /** Runtime schema for {@link Config}. */
@@ -564,18 +546,6 @@ export function resolveProfiles(
         throw new Error(`llm-pi-ai: provider "${provider}" ${field} must be a positive safe integer`)
       }
     }
-    // A recovery-time hint is only meaningful against the zone the provider
-    // actually reports it in; a name Intl cannot ground is refused at write
-    // time so a stored profile can never silently mis-read a 429.
-    if (source.keyStateTimezone !== undefined && source.keyStateTimezone.length > 0) {
-      try {
-        new Intl.DateTimeFormat('en-US', { timeZone: source.keyStateTimezone })
-      } catch {
-        throw new Error(
-          `llm-pi-ai: provider "${provider}" keyStateTimezone "${source.keyStateTimezone}" is not a valid IANA time zone`,
-        )
-      }
-    }
     // Detached from the configuration object because pi-ai types `Model.input`
     // mutable. The schema's explicit default covers an absent key, so an empty
     // list here is always one someone typed — and unlike an entry's, nothing
@@ -617,16 +587,13 @@ export function resolveProfiles(
       if (validation === 'strict' || !(error instanceof PiAiCatalogError)) throw error
       catalogError ??= error.message
     }
-    const { apiKeyEnv, fallbackApiKeys, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
+    const { apiKeyEnv, retryPolicy, models: _models, displayName: _displayName, requestImageMaxBytes, ...rest } = source
     resolved.set(provider, {
       ...rest,
       ...requestImageMaxBytes === undefined ? {} : { maxImageBytes: requestImageMaxBytes },
       provider,
       displayName,
       ...apiKeyEnv === undefined ? {} : { apiKeyEnv: credentialRef(apiKeyEnv) },
-      ...fallbackApiKeys !== undefined && fallbackApiKeys.length > 0 ? {
-        fallbackApiKeys: Object.freeze(fallbackApiKeys.map(ref => credentialRef(ref))),
-      } : {},
       streamIdleTimeoutMs,
       maxRequestImageBytes,
       maxRequestImages,

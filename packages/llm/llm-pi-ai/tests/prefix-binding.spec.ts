@@ -205,7 +205,7 @@ describe('Anthropic thinking prefix binding', () => {
         api: 'anthropic-messages', baseURL: server.url, apiKeyEnv: 'PREFIX_BINDING_KEY', cacheRetention: 'none',
         models: [{ id: 'model' }], compat: { forceAdaptiveThinking: true },
       } }),
-      resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key' }),
+      resolveApiKey: () => Promise.resolve('test-key'),
       auth: memoryAuth(),
     })
     const messages = [user('<compacted-summary>'), first, result(callId(first), 'value')]

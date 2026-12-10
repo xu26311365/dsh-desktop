@@ -16,7 +16,6 @@ import type {
   LlmDiscoveredModel,
   LlmFailure,
   LlmImageRequestPricing,
-  LlmKeyStateInfo,
   LlmModelContext,
   LlmModelDiscoveryRequest,
   LlmModelInfo,
@@ -341,8 +340,6 @@ export class LlmRuntime extends TypertRemoteService {
     string,
     (request: LlmModelDiscoveryRequest, signal?: AbortSignal) => Promise<readonly LlmDiscoveredModel[]>
   >()
-  /** Per-provider live rotation state readers, so configuration surfaces can render key status. */
-  private keyStateReaders = new Map<string, () => LlmKeyStateInfo[]>()
 
   constructor(ctx: Context) {
     super(ctx, 'llm')
@@ -539,46 +536,6 @@ export class LlmRuntime extends TypertRemoteService {
   @Remote
   listConfigurableProviders(): LlmConfigurableProvider[] {
     return [...this.directory.values()].map(detachDirectoryEntry)
-  }
-
-  /**
-   * Publish the live rotation status of one provider's credential references,
-   * so configuration surfaces can render a per-key 🟢/🟡/🔴 state without
-   * guessing from a redacted preview. The reader is called on demand by
-   * `getKeyStates` and on each `llm/key-state-updated` refresh. Disposed with
-   * the fiber.
-   * @param provider - provider route whose references this reader describes.
-   * @param read - returns the current per-reference states.
-   * @returns the disposer that withdraws the reader.
-   */
-  registerKeyStateProvider(provider: string, read: () => LlmKeyStateInfo[]): () => void {
-    const dispose = this.ctx.effect(function* (this: LlmRuntime) {
-      if (provider.length === 0) {
-        throw new LlmError('a key-state provider needs a non-empty provider name', 'INVALID_ADAPTER')
-      }
-      this.keyStateReaders.set(provider, read)
-      yield () => {
-        this.keyStateReaders.delete(provider)
-      }
-    }.bind(this), 'llm.registerKeyStateProvider()')
-    return () => void dispose()
-  }
-
-  /**
-   * The current rotation status of one provider's credential references. A
-   * route with no key-state reader reports an empty array — the adapter
-   * either performs no rotation or has not surfaced it.
-   * @param provider - provider route to describe.
-   * @returns detached per-reference states in rotation order.
-   */
-  @Remote
-  getKeyStates(provider: string): LlmKeyStateInfo[] {
-    const read = this.keyStateReaders.get(provider)
-    // M10: a plain detached copy — the idempotent spread of
-    // cooldownRemainingMs was a no-op (the first spread already carries it)
-    // and was unreachable under the 100%-coverage gate. A fresh object per
-    // element keeps the @Remote wire shape stable without redundant work.
-    return read === undefined ? [] : read().map(state => ({ ...state }))
   }
 
   /**

@@ -102,7 +102,7 @@ function adapterOf(
 ): PiAiAdapter {
   return new PiAiAdapter({
     profiles: () => resolveProfiles(providers),
-    resolveApiKey: () => Promise.resolve({ hit: apiKey !== undefined, value: apiKey }),
+    resolveApiKey: () => Promise.resolve(apiKey),
     auth: memoryAuth(),
   })
 }
@@ -140,7 +140,7 @@ describe('PiAiAdapter provider routing', () => {
     await ctx.plugin(LlmRuntime)
     ctx.llm.registerAdapter(['deepseek'], new PiAiAdapter({
       profiles: () => resolveProfiles(providers),
-      resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key' }),
+      resolveApiKey: () => Promise.resolve('test-key'),
       auth: memoryAuth(),
     }))
 
@@ -159,15 +159,7 @@ describe('PiAiAdapter provider routing', () => {
     const ctx = await harness(server.url, {
       headers: { 'x-company': 'private', 'User-Agent': 'wrong' },
     })
-    // 诊断: wrap resolveApiKey
-    try {
-      await assemble(ctx, { model: 'deepseek-flash', messages: [] })
-    } catch (e: unknown) {
-      console.log('[DIAG] assemble threw:', e instanceof Error ? e.message : e)
-      throw e
-    }
-    console.log('[DIAG] server.paths:', JSON.stringify(server.paths))
-    console.log('[DIAG] server.headers[0]:', JSON.stringify(server.headers[0] || null, null, 2))
+    await assemble(ctx, { model: 'deepseek-flash', messages: [] })
     expect(server.headers[0]?.['x-company']).toBe('private')
     expect(server.headers[0]?.['user-agent']).toBe(userAgent())
   })
@@ -481,64 +473,6 @@ describe('PiAiAdapter provider routing', () => {
     const result = await assemble(ctx, { model: 'deepseek-flash', messages: [] })
     expect(result.finish).toMatchObject({ kind: 'error', failure: { code } })
     expect(server.paths).toEqual(['/chat/completions'])
-  })
-
-  it('grounds a 429 recovery hint from the body into the key-rotation cooldown', async () => {
-    const onKeyRateLimited = vi.fn()
-    const server = await mockServer([{
-      status: 429,
-      body: JSON.stringify({ message: 'You are limited to 1 request every 5 minutes. Try again after 10:10:10' }),
-    }])
-    const providers: Record<string, LlmPiAi.PiAiProviderProfile> = {
-      'acme-gateway': {
-        apiKeyEnv: 'ACME_KEY', api: 'openai-completions', baseURL: server.url,
-        models: [{ id: 'm' }], keyStateTimezone: 'Asia/Shanghai',
-      },
-    }
-    const adapter = new PiAiAdapter({
-      profiles: () => resolveProfiles(providers),
-      resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key', ref: 'ACME_KEY' }),
-      auth: memoryAuth(),
-      onKeyRateLimited,
-    })
-    try {
-      for await (const _chunk of adapter.stream({ provider: 'acme-gateway', model: 'm', messages: [] })) { /* drain */ }
-    } catch (error) {
-      // The settle path yields the RATE_LIMIT finish; the thrown path rejects
-      // with the same code. Either way the cooldown must have been armed.
-      expect(error).toMatchObject({ code: 'RATE_LIMIT' })
-    }
-    expect(onKeyRateLimited).toHaveBeenCalledTimes(1)
-    expect(onKeyRateLimited.mock.calls[0]?.[0]).toBe('acme-gateway')
-    expect(onKeyRateLimited.mock.calls[0]?.[1]).toBe('ACME_KEY')
-    const retryAfterMs = onKeyRateLimited.mock.calls[0]?.[2]
-    expect(retryAfterMs).toBeTypeOf('number')
-    expect(retryAfterMs as number).toBeGreaterThan(0)
-    expect(retryAfterMs as number).toBeLessThanOrEqual(86_400_000)
-  })
-
-  it('arms no hint when a 429 body carries no recovery time', async () => {
-    const onKeyRateLimited = vi.fn()
-    const server = await mockServer([{ status: 429, body: JSON.stringify({ message: 'slow down' }) }])
-    const providers: Record<string, LlmPiAi.PiAiProviderProfile> = {
-      'acme-gateway': {
-        apiKeyEnv: 'ACME_KEY', api: 'openai-completions', baseURL: server.url,
-        models: [{ id: 'm' }], keyStateTimezone: 'UTC',
-      },
-    }
-    const adapter = new PiAiAdapter({
-      profiles: () => resolveProfiles(providers),
-      resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key', ref: 'ACME_KEY' }),
-      auth: memoryAuth(),
-      onKeyRateLimited,
-    })
-    try {
-      for await (const _chunk of adapter.stream({ provider: 'acme-gateway', model: 'm', messages: [] })) { /* drain */ }
-    } catch (error) {
-      expect(error).toMatchObject({ code: 'RATE_LIMIT' })
-    }
-    expect(onKeyRateLimited).toHaveBeenCalledTimes(1)
-    expect(onKeyRateLimited.mock.calls[0]?.[2]).toBeUndefined()
   })
 
   it('classifies a gateway 500 that relays an upstream 401 as SERVER with the rendered message', async () => {
@@ -1351,7 +1285,7 @@ it.each([
   }
   const adapter = new PiAiAdapter({
     profiles: () => resolveProfiles(providers),
-    resolveApiKey: () => Promise.resolve({ hit: true, value: 'test-key' }), resolveAttachments: () => store, auth: memoryAuth(),
+    resolveApiKey: () => Promise.resolve('test-key'), resolveAttachments: () => store, auth: memoryAuth(),
   })
   const ref = { ...IMAGE_REF, width: 1146, height: 3657 }
   expect(adapter.imageRequestTarget('anthropic', 'claude-sonnet-4-5', ref)).toEqual(expected)

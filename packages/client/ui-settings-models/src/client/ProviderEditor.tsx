@@ -26,9 +26,9 @@
  * see instead of rebuilding the whole subtree from a partial descriptor.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { CredentialInfo, LlmKeyStateInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
+import type { CredentialInfo, LlmNativeAuth, SettingsNamespaceView, SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
@@ -55,101 +55,6 @@ import styles from './ModelsSection.module.css'
 /** Per-adapter-family curated field sets (unknown namespaces get the hint alone). */
 type EditorLayout = 'deepseek' | 'pi-ai' | 'unknown'
 
-/**
- * Curated IANA zones for the 429 recovery-time zone field. The list is a
- * quick-pick datalist, not a closed set: any IANA name the provider actually
- * reports in is typed free beside it. UTC is listed first because an unset
- * field reads the hint as UTC.
- */
-const TIMEZONE_PRESETS = [
-  'UTC',
-  'Asia/Shanghai',
-  'Asia/Singapore',
-  'Asia/Tokyo',
-  'Asia/Kolkata',
-  'Europe/London',
-  'Europe/Berlin',
-  'America/New_York',
-  'America/Los_Angeles',
-] as const
-
-  /**
-   * The status pill of one key row: a coloured dot plus the short status
-   * word (primary / active / cooling / excluded), seated in the row's own
-   * grid column. The reference label and the request count have their own
-   * columns, so the pill keeps only the state. A reference the engine has
-   * not yet reported (a freshly added fallback, or the primary when the
-   * profile names no reference) renders no pill — it is not tracked until
-   * its first request settles.
-   */
-  type T = (key: keyof typeof en) => string
-  /**
-   * Pushed key-state rotation signal. The llm adapter emits `llm/key-state-updated`
-   * on every cool / markUsed / exclude; a counter bumped by that event lets the
- * editor re-read the per-key states without waiting for a page reload. The
- * external store is a plain number so no re-render happens when it is 0.
- */
-export interface KeyStateSignal {
-  readonly subscribe: (listener: () => void) => () => void
-  readonly getSnapshot: () => number
-  readonly bump: () => void
-}
-
- function keyStatusPill(
-   state: LlmKeyStateInfo | undefined,
-   t: T,
-   styles: Record<string, string>,
- ): ReactNode {
-   if (state === undefined) return null
-    // The reference the engine's rotation currently selects is the one being
-    // called. It may sit in the fallback pool after a cooldown, so the badge
-    // follows `isPrimary` rather than the fixed primary row.
-    // D5: when the whole pool is cooling the engine still reports a primary —
-    // the first non-excluded reference the walk re-settles on — so the pill
-    // must not go blank. It says "in use" (green), with a "(cooling)" suffix
-    // when that key is itself inside its window.
-    const primary = state.isPrimary === true
-    const kind = primary ? 'primary' : state.status
-    const label = primary
-      ? t(state.status === 'cooling' ? 'keyPrimaryCooling' : 'keyPrimary')
-      : t(state.status === 'cooling' ? 'keyStatusCooling' : state.status === 'excluded' ? 'keyStatusExcluded' : 'keyStatusActive')
-   const titleParts: string[] = []
-   if (primary) titleParts.push(t('keyPrimaryBadge'))
-   titleParts.push(label)
-    // D7: the engine reports the count even at zero; only a state from an older
-    // engine omits it.
-    if (state.requests !== undefined) {
-      titleParts.push(`${state.requests} ${t('keyRequests')}`)
-    }
-   const title = titleParts.join(' · ')
-   return (
-     <span
-       className={`${styles['keyStatusPill']} ${styles[`keyStatusPill_${kind}`]}`}
-       title={title}
-       aria-label={title}
-     >
-       <span className={styles['keyStatusDot']} />
-       {label}
-     </span>
-   )
- }
-
-/** The MM:SS countdown label for a cooling reference, or undefined when not cooling. */
-function cooldownLabelOf(
-  state: LlmKeyStateInfo | undefined,
-  keyStatesAt: number,
-): string | undefined {
-  if (state?.status !== 'cooling' || state.cooldownRemainingMs === undefined) return undefined
-  const remaining = Math.max(0, state.cooldownRemainingMs - (Date.now() - keyStatesAt))
-  const totalSeconds = Math.ceil(remaining / 1000)
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  // nit: a cooldown longer than 99min would overflow the 2-digit field; cap the
-  // display so the column width stays stable and the exact window is still
-  // available in the pill's title.
-  const clampedMinutes = Math.min(minutes, 99)
-  return `${String(clampedMinutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-}
 
 
 /** Props of {@link ProviderEditor}. */
@@ -217,12 +122,6 @@ export interface ProviderEditorProps {
    * still.
    */
   onBusyChange?: (busy: boolean) => void
-  /**
-   * Pushed signal bumped by the `llm/key-state-updated` remote event. When
-   * present and its version changes, the editor re-reads its key states so
-   * a cooldown / exclusion / rotation step renders without a page reload.
-   */
-  keyStateSignal?: KeyStateSignal
 }
 
 /** A user-section subtree as a plain draft object (absent → empty). */
@@ -236,26 +135,8 @@ function draftAt(
   return structuredClone(subtree) as Record<string, unknown>
 }
 
-/** One fallback credential slot: its draft value and the saved reference it displays. */
-interface FallbackSlot {
-  /** The draft value; a saved key never loads into it, so it starts blank. */
-  value: string
-  /** The reference the slot's saved value lives under; absent for a fresh slot. */
-  ref: string | undefined
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/** A zone name only if `Intl` can actually ground it — the engine's write-time check, mirrored client-side. */
-function isIanaTimeZoneName(name: string): boolean {
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: name })
-    return true
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -340,127 +221,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   useEffect(() => { onBusyChange?.(busy || listBusy) }, [busy, listBusy, onBusyChange])
   const [failure, setFailure] = useState<string | undefined>(undefined)
   const [customizedOpen, setCustomizedOpen] = useState(false)
-  /**
-   * Fallback credential slots, in rotation order, for the pi-ai layout only.
-   * Each is stored under its own derived reference and the profile records the
-   * references, so the engine can cool whichever one a rate limit hits and
-   * walk to the next. A blank slot is not stored; a saved key is never
-   * pre-loaded because it cannot be read back redacted — its row shows the
-   * masked preview instead and keeps its reference unless the user clears it.
-   */
-  const [fallbackKeyDrafts, setFallbackKeyDrafts] = useState<FallbackSlot[]>(() => {
-    if (namespace.ns === 'llm-pi-ai') {
-      const refs = Array.isArray(schema.getPath(namespace.user, [...settingsPath, 'fallbackApiKeys']))
-        ? (schema.getPath(namespace.user, [...settingsPath, 'fallbackApiKeys']) as unknown[])
-        : []
-      return refs.filter((ref): ref is string => typeof ref === 'string')
-        .map(ref => ({ value: '', ref }))
-    }
-    return []
-  })
-  const setFallbackKeyDraft = (index: number, value: string): void => {
-    setFallbackKeyDrafts(current => current.map((slot, j) => j === index ? { ...slot, value } : slot))
-  }
-  // Fallback keys are unbounded — the rotation engine (LRU + cooldown +
-  // 401/403 exclusion) treats each as just another credential ref, so the
-  // editor no longer caps how many a provider can carry.
-
-  // Live rotation status of this provider's credential references, for the
-  // per-key 🟢/🟡/🔴 badge on the pi-ai fallback rows. Refetched when the
-  // profile layer or the route changes; a 401/403 exclusion or a rate-limit
-  // cooldown then renders immediately after the page next settles.
-  const [keyStates, setKeyStates] = useState<LlmKeyStateInfo[] | undefined>(undefined)
-  /** The wall clock the last getKeyStates was read at, so a cooling remaining can count down live. */
-  const [keyStatesAt, setKeyStatesAt] = useState<number>(0)
-  const loadKeyStates = useCallback(async (): Promise<void> => {
-    const states = await operations.getKeyStates(props.provider)
-    setKeyStates(states)
-    setKeyStatesAt(Date.now())
-  }, [operations, props.provider])
-  useEffect(() => {
-    let disposed = false
-    void loadKeyStates().catch(() => { if (!disposed) { setKeyStates([]); setKeyStatesAt(Date.now()) } })
-    return () => { disposed = true }
-  }, [loadKeyStates])
-  // The pushed key-state signal re-reads the rotation state on every engine
-  // cool / markUsed / exclude step, so the badge's status dot and the
-  // rotation order render without a page reload. The signal is a plain
-  // counter bumped by the remote event; subscribing to it triggers a re-read
-  // whenever its version changes. No render happens while the signal is
-  // idle (same counter value → same effect deps).
-  useEffect(() => {
-    if (props.keyStateSignal === undefined) return
-    return props.keyStateSignal.subscribe(() => {
-      void loadKeyStates().catch(() => {})
-    })
-  }, [props.keyStateSignal, loadKeyStates])
-  // A per-second tick while any ref is cooling, so the countdown label decrements. It also
-  // re-reads the states when the earliest cooldown elapses, so a finished key turns green
-  // without the page having to be touched.
-  const [cooldownTick, setCooldownTick] = useState(0)
-  const anyCooling = keyStates?.some(state => state.status === 'cooling') ?? false
-  const anyExcluded = keyStates?.some(state => state.status === 'excluded') ?? false
-  const coolingRemaining = useMemo(() => {
-    const now = Date.now()
-    let minRemaining = Infinity
-    for (const state of keyStates ?? []) {
-      if (state.status !== 'cooling' || state.cooldownRemainingMs === undefined) continue
-      const remaining = Math.max(0, state.cooldownRemainingMs - (now - keyStatesAt))
-      if (remaining < minRemaining) minRemaining = remaining
-    }
-    return minRemaining
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keyStates, keyStatesAt, cooldownTick])
-  useEffect(() => {
-    if (!anyCooling && !anyExcluded) return
-    // M7: the tick only re-renders the countdown label (coolingRemaining),
-    // not the whole card — the interval's effect body does no other work and
-    // the label is a pure function of keyStates/keyStatesAt/cooldownTick, so
-    // React re-renders only the spans that consume coolingRemaining. The
-    // previous full-card re-render per tick was the performance cost; keeping
-    // the interval but scoping its consumers to the label keeps the cost.
-    const timer = setInterval(() => setCooldownTick(tick => tick + 1), 1000)
-    return () => clearInterval(timer)
-  }, [anyCooling, anyExcluded])
-  useEffect(() => {
-    if (!anyCooling || !Number.isFinite(coolingRemaining)) return
-    if (coolingRemaining <= 0) { void loadKeyStates() }
-  }, [anyCooling, coolingRemaining, loadKeyStates])
-  // A newly added fallback key (or a removed one) changes the refs set the
-  // engine reports: refetch so the new reference's state (usually `active`)
-  // renders a badge without the page having to be re-opened.
-  // M8: a freshly added fallback key has `ref === undefined` (not yet saved),
-  // so it is not in the engine's keyStateRefs set and the find() on the saved
-  // refs always misses; the refetch on refsSig is what surfaces the new ref's
-  // state once it is saved, and the UI must not treat the missing state as a
-  // bug — the row renders its "not yet tracked" empty pill (keyStatusPill
-  // returns null for a ref the engine has not reported).
-  const refsSig = useMemo(
-    () => (fallbackKeyDrafts.map(slot => slot.ref ?? '').join('\0')),
-    [fallbackKeyDrafts],
-  )
-  useEffect(() => {
-    void loadKeyStates().catch(() => {})
-  }, [refsSig, loadKeyStates])
-
-  const addFallbackKey = (): void => {
-    setFallbackKeyDrafts(current => [...current, { value: '', ref: undefined }])
-  }
-  const removeFallbackKey = (index: number): void => {
-    setFallbackKeyDrafts(current => current.filter((_, j) => j !== index))
-  }
-  /** Drag the handle to reorder the fallback slots; the save below persists the new order. */
-  const [dragOverIndex, setDragOverIndex] = useState<number | undefined>(undefined)
-  const reorderFallbackKey = (from: number, to: number): void => {
-    if (from === to || from < 0 || to < 0) return
-    setFallbackKeyDrafts(current => {
-      const next = [...current]
-      const moved = next.splice(from, 1)[0]
-      if (moved === undefined) return current
-      next.splice(to, 0, moved)
-      return next
-    })
-  }
   /** Refused saves so far, and whether the last one found the required key missing. */
   const [refused, setRefused] = useState({ attempt: 0, keyMissing: false })
   const card = useInvalidFocus(refused.attempt)
@@ -535,13 +295,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
   const retryFailure = retryNode === undefined || retryDefaults === undefined || props.credentialOnly === true
     ? undefined
     : retryPolicyFailure(schema, retryNode, schema.getPath(draft, ['retryPolicy']), retryDefaults, t)
-  // A zone name the engine can ground, or the mirror of the engine's write-time
-  // refusal; only the pi-ai layout carries the field.
-  const keyStateTimezoneText = layout === 'pi-ai' ? stringAt(draft, 'keyStateTimezone') ?? '' : ''
-  const keyStateTimezoneFailure = keyStateTimezoneText.length > 0
-    && !isIanaTimeZoneName(keyStateTimezoneText)
-    ? 'keyStateTimezoneInvalid' as const
-    : undefined
   const keyFailure = apiKeyFailure(keyText)
   // What a probe or a write must carry: the typed key with paste whitespace
   // removed. A blank field yields an empty string, which both call sites read
@@ -627,61 +380,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     if (keyValue.length > 0) {
       const stored = await operations.storeCredential(keyRef, keyValue)
       if (stored !== undefined) return stored
-    }
-    // Fallback keys: surviving slots keep their own reference in rotation
-    // (display) order — a saved slot keeps its reference even with a blank
-    // draft, so applying a re-opened card without edits leaves the rotation
-    // chain and its stored credentials in place. A typed value re-stores
-    // under the slot's reference; a fresh slot takes the lowest derived
-    // reference nothing claims. A cleared saved slot drops its reference
-    // from the profile and its record from the credential store.
-    if (namespace.ns === 'llm-pi-ai') {
-      const currentRefs = (schema.getPath(draft, ['fallbackApiKeys']) ?? []) as readonly string[]
-      const taken = new Set(currentRefs)
-      const nextRefs: string[] = []
-      const toStore: Array<readonly [string, string]> = []
-      const seenValues = new Set<string>()
-      for (const slot of fallbackKeyDrafts) {
-        const value = slot.value.trim()
-        if (value.length > 0 && seenValues.has(value)) continue
-        if (value.length > 0) seenValues.add(value)
-        if (slot.ref !== undefined) {
-          nextRefs.push(slot.ref)
-          taken.add(slot.ref)
-          if (value.length > 0) toStore.push([slot.ref, value])
-        } else if (value.length > 0) {
-          let n = 1
-          while (taken.has(deriveKeyRef(props.provider, n))) n += 1
-          const ref = deriveKeyRef(props.provider, n)
-          nextRefs.push(ref)
-          taken.add(ref)
-          toStore.push([ref, value])
-        }
-      }
-      const refsChanged = JSON.stringify(nextRefs) !== JSON.stringify(currentRefs)
-      if (refsChanged) {
-        // The draft-only path (ops empty) skips writeSettings, so persist the
-        // refs array directly — without this the engine's rotation chain stays
-        // empty and the stored credentials are never named by the profile.
-        const fbOps: SettingsPathOpView[] = nextRefs.length > 0
-          ? [{ op: 'set', path: [...settingsPath, 'fallbackApiKeys'], value: nextRefs }]
-          : [{ op: 'unset', path: [...settingsPath, 'fallbackApiKeys'] }]
-        const written = await operations.writeSettings(ns, fbOps, expectedRevision)
-        if (written.kind !== 'written') return written.kind === 'conflict' ? t('conflict') : written.message
-        setExpectedRevision(written.view.revision)
-      }
-      // A saved slot the user cleared no longer names its reference: drop the
-      // record with it, so rotation cannot walk to a key the page removed.
-      for (const ref of currentRefs) {
-        if (!nextRefs.includes(ref)) {
-          const removed = await operations.removeCredential(ref)
-          if (removed !== undefined) return removed
-        }
-      }
-      for (const [ref, value] of toStore) {
-        const stored = await operations.storeCredential(ref, value)
-        if (stored !== undefined) return stored
-      }
     }
     setKeyDraft('')
     return undefined
@@ -783,55 +481,18 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
     const keyPlaceholder = keyHint === undefined || props.credentialRequired === true
       ? t('keyPlaceholder')
       : t('keyPlaceholderFallback').replace('{hint}', () => keyHint)
-      /** The engine's rotation state of the primary reference, read once per render for its grid columns. */
-      const primaryKeyState = keyStates?.find(s => s.ref === namedRef)
-      /** The credential input and its report paragraphs, shared by the grid row and the plain field.
-       *  A div (not a fragment) so the plain branch keeps the baseline double-div tree position
-       *  and React does not remount the ApiKeyInput when the saved-key state transitions. */
-      const keyInputBlock = (
-        <div>
-          <ApiKeyInput
-            t={t}
-            value={keyText}
-            {...keyRemoval === undefined && savedCredential ? {
-              saved: {
-                masked: detected[1].masked,
-                ...detected[1].writable
-                  ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
-              },
-            } : {}}
-            placeholder={keyPlaceholder}
-            aria-label={t('keyInput')}
-            invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
-            aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
-            required={props.credentialRequired === true || protocolNeedsKeyHere}
-            autoFocus={props.autoFocusCredential === true}
-            disabled={disabled || keyRemoval?.removed === true}
-            onChange={(event) => {
-              // An emptied replacement keeps the saved key; only the clear action stages its removal.
-              setKeyDraft(event.target.value === '' && savedCredential ? undefined : event.target.value)
-              setFailure(undefined)
-            }}
-          />
-          {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
-          {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
-          {shownKeyFailure === undefined
-            ? null
-            : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
-        </div>
-      )
-      /** What both family editors take: the rows, whose layer owns them, and the two writes. */
-      const catalogProps = {
-        models,
-        overridden: modelsOverridden,
-        t,
-        disabled,
-        attempt: refused.attempt,
-        onChange: (next: Record<string, unknown>[]) => {
-          setDraft(current => schema.setPath(current, ['models'], next))
-        },
-        onReset: () => { setDraft(current => schema.deletePath(current, ['models'])) },
-      }
+    /** What both family editors take: the rows, whose layer owns them, and the two writes. */
+    const catalogProps = {
+      models,
+      overridden: modelsOverridden,
+      t,
+      disabled,
+      attempt: refused.attempt,
+      onChange: (next: Record<string, unknown>[]) => {
+        setDraft(current => schema.setPath(current, ['models'], next))
+      },
+      onReset: () => { setDraft(current => schema.deletePath(current, ['models'])) },
+    }
     return (
       <>
         {keylessNativeAuth
@@ -841,102 +502,34 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
               {t('keyInput')}
               {authHelp}
             </span>
-              {namespace.ns === 'llm-pi-ai' ? (
-                <div className={styles['keyGrid']}>
-                  <div className={styles['keyGridHeader']} aria-hidden="true">
-                    <span />
-                    <span>{'#'}</span>
-                    <span>{t('keyColKey')}</span>
-                    <span>{t('keyColActions')}</span>
-                    <span>{t('keyColStatus')}</span>
-                    <span className={styles['keyColTimer']}>{t('keyColTimer')}</span>
-                    <span className={styles['keyColCount']}>{t('keyColCount')}</span>
-                  </div>
-                  <div className={primaryKeyState?.isPrimary === true ? `${styles['keyRow']} ${styles['keyRow_inUse']}` : styles['keyRow']}>
-                    <span className={styles['keyColDrag']} aria-hidden="true" />
-                    <span className={`${styles['keyColIndex']} ${styles['keyColIndex_primary']}`}>1</span>
-                    <div className={styles['keyColValue']}>{keyInputBlock}</div>
-                    <span className={styles['keyColActions']} />
-                    <span className={styles['keyColStatus']}>
-                      {keyStatusPill(primaryKeyState, k => t(k), styles)}
-                    </span>
-                    <span className={styles['keyColTimer']}>{cooldownLabelOf(primaryKeyState, keyStatesAt) ?? '—'}</span>
-                    <span className={styles['keyColCount']} title={primaryKeyState?.requests !== undefined ? undefined : t('keyColNotTracked')}>{primaryKeyState?.requests !== undefined ? primaryKeyState.requests : '—'}</span>
-                  </div>
-                  {namedRef !== undefined ? (<>
-                  {fallbackKeyDrafts.map((slot, i) => {
-                    const savedInfo = slot.ref === undefined ? undefined : props.credentialChecks?.[slot.ref]
-                    const saved = slot.ref !== undefined && savedInfo?.configured === true
-                      ? {
-                          masked: savedInfo.masked,
-                          ...savedInfo.writable === true ? { clear: () => { removeFallbackKey(i) } } : {},
-                        }
-                      : undefined
-                    const state = slot.ref === undefined ? undefined : keyStates?.find(s => s.ref === slot.ref)
-                    return (
-                      <div
-                        key={i}
-                        className={dragOverIndex === i
-                          ? `${styles['keyRow']} ${styles['keyRow_dropTarget']}`
-                          : state?.isPrimary === true ? `${styles['keyRow']} ${styles['keyRow_inUse']}` : styles['keyRow']}
-                        onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dragOverIndex !== i) setDragOverIndex(i) }}
-                        onDragLeave={() => { if (dragOverIndex === i) setDragOverIndex(undefined) }}
-                        onDrop={(event) => {
-                          event.preventDefault()
-                          const from = Number(event.dataTransfer.getData('text/plain'))
-                          reorderFallbackKey(from, i)
-                          setDragOverIndex(undefined)
-                        }}
-                      >
-                        <span
-                          className={styles['keyColDrag']}
-                          aria-hidden="true"
-                          title={t('fallbackKeyDrag')}
-                          draggable={!disabled}
-                          onDragStart={(event) => {
-                            event.dataTransfer.effectAllowed = 'move'
-                            event.dataTransfer.setData('text/plain', String(i))
-                          }}
-                        >⋮⋮</span>
-                        <span className={styles['keyColIndex']}>{i + 1}</span>
-                        <div className={styles['keyColValue']}>
-                          <ApiKeyInput
-                            t={t}
-                            value={slot.value}
-                            {...saved === undefined ? {} : { saved }}
-                            placeholder={t('keyPlaceholder')}
-                            aria-label={`${t('fallbackKeys')} ${i + 1}`}
-                            invalid={slot.value.length > 0 && apiKeyFailure(slot.value) !== undefined}
-                            disabled={disabled}
-                            onChange={(event) => { setFallbackKeyDraft(i, event.target.value) }}
-                          />
-                        </div>
-                        <span className={styles['keyColActions']}>
-                          {saved === undefined ? (
-                            <button
-                              type="button"
-                              className={styles['fallbackKeyRemove']}
-                              aria-label={t('fallbackKeyRemove')}
-                              disabled={disabled}
-                              onClick={() => { removeFallbackKey(i) }}
-                            >×</button>
-                          ) : null}
-                        </span>
-                        <span className={styles['keyColStatus']}>{keyStatusPill(state, k => t(k), styles)}</span>
-                        <span className={styles['keyColTimer']}>{cooldownLabelOf(state, keyStatesAt) ?? '—'}</span>
-                        <span className={styles['keyColCount']} title={state?.requests !== undefined ? undefined : t('keyColNotTracked')}>{state?.requests !== undefined ? state.requests : '—'}</span>
-                      </div>
-                    )
-                  })}
-                  <button
-                    type="button"
-                    className={styles['fallbackKeyAdd']}
-                    disabled={disabled}
-                    onClick={() => { addFallbackKey() }}
-                  >+ {t('fallbackKeyAdd')}</button>
-                  </>) : null}
-                </div>
-              ) : <div>{keyInputBlock}</div>}
+            <ApiKeyInput
+              t={t}
+              value={keyText}
+              {...keyRemoval === undefined && savedCredential ? {
+                saved: {
+                  masked: detected[1].masked,
+                  ...detected[1].writable
+                    ? { clear: () => { setKeyDraft({ ref: detected[0] }); setFailure(undefined) } } : {},
+                },
+              } : {}}
+              placeholder={keyPlaceholder}
+              aria-label={t('keyInput')}
+              invalid={shownKeyFailure !== undefined && !keyRequirementQuiet}
+              aria-describedby={credentialHint === undefined ? undefined : `${props.provider}-credential-hint`}
+              required={props.credentialRequired === true || protocolNeedsKeyHere}
+              autoFocus={props.autoFocusCredential === true}
+              disabled={disabled || keyRemoval?.removed === true}
+              onChange={(event) => {
+                // An emptied replacement keeps the saved key; only the clear action stages its removal.
+                setKeyDraft(event.target.value === '' && savedCredential ? undefined : event.target.value)
+                setFailure(undefined)
+              }}
+            />
+            {credentialHint === undefined ? null : <p id={`${props.provider}-credential-hint`} className={styles[keyRemoval !== undefined || missingRefs ? 'notice' : detectedRef === undefined ? 'advancedHint' : 'savedNotice']}>{credentialHint}</p>}
+            {/* A key the protocol requires is a requirement still to meet, and a fault once a save was refused for it. */}
+            {shownKeyFailure === undefined
+              ? null
+              : <p className={styles[keyRequirementQuiet ? 'advancedHint' : 'error']}>{t(shownKeyFailure)}</p>}
           </div>}
         {props.credentialOnly === true
           ? null
@@ -1057,32 +650,6 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
                       }}
                     />
                   )}
-                {/* The 429 recovery-time zone: the provider's clock time in a
-                    rate-limit body ("Try again after 10:10:10") is grounded
-                    here into the key-rotation cooldown. Presets plus a free
-                    IANA name; empty reads the hint as UTC. */}
-                {family === 'pi-ai' ? (
-                  <div className={styles['field']}>
-                    <span className={styles['fieldLabel']}>{t('keyStateTimezone')}</span>
-                    <input
-                      className={styles['input']}
-                      type="text"
-                      value={keyStateTimezoneText}
-                      placeholder={t('keyStateTimezonePlaceholder')}
-                      list="key-state-timezone-options"
-                      aria-label={t('keyStateTimezone')}
-                      aria-invalid={keyStateTimezoneFailure !== undefined}
-                      disabled={disabled}
-                      onChange={(event) => { setField('keyStateTimezone', event.target.value) }}
-                    />
-                    <datalist id="key-state-timezone-options">
-                      {TIMEZONE_PRESETS.map(zone => <option key={zone} value={zone} />)}
-                    </datalist>
-                    {keyStateTimezoneFailure !== undefined
-                      ? <p className={styles['error']}>{t(keyStateTimezoneFailure)}</p>
-                      : <p className={styles['advancedHint']}>{t('keyStateTimezoneHint')}</p>}
-                  </div>
-                ) : null}
               </FoldSection>
             </>
           )}
@@ -1117,10 +684,9 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
         onCancel={() => { props.onClose(false) }}
         onSubmit={() => {
           if ((props.credentialOnly !== true && modelFailure !== undefined)
-            || retryFailure !== undefined || shownKeyFailure !== undefined
-            || keyStateTimezoneFailure !== undefined) {
+            || retryFailure !== undefined || shownKeyFailure !== undefined) {
             // The retry fields sit in a fold that may be closed; the model list unfolds its own rows.
-            if (retryFailure !== undefined || keyStateTimezoneFailure !== undefined) setCustomizedOpen(true)
+            if (retryFailure !== undefined) setCustomizedOpen(true)
             setRefused({ attempt: refused.attempt + 1, keyMissing: protocolKeyMissing })
             return
           }
