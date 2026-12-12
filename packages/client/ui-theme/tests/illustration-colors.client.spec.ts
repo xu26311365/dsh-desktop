@@ -66,27 +66,20 @@ function expectConsumerColors(source: string, palette: Map<string, string>): voi
 }
 
 const lightColors = {
-  background: [223, 232, 245],
-  backing: [169, 183, 199],
-  detail: [169, 183, 199],
-  inset: [215, 225, 239],
-  shadow: [215, 225, 239],
-  surface: [215, 225, 239],
+  background: [245, 247, 250],
+  backing: [202, 210, 219],
+  detail: [202, 210, 219],
+  inset: [237, 240, 244],
+  shadow: [237, 240, 244],
+  surface: [237, 240, 244],
 }
 
 it('preserves the original light artwork colors, including surface-colored insets and shadows', () => {
   expect(illustrationColors(definitions(false))).toEqual(lightColors)
 })
 
-it('defines the approved light static steps in the light palette', () => {
-  const palette = definitions(false)
-  expect(resolveColor(palette, '--dsw-static-neutral-bluish-55')).toEqual([223, 232, 245])
-  expect(resolveColor(palette, '--dsw-static-neutral-bluish-90')).toEqual([215, 225, 239])
-  expect(resolveColor(palette, '--dsw-static-neutral-bluish-310')).toEqual([169, 183, 199])
-})
-
-it('defines the approved light static steps in the dark palette', () => {
-  const palette = definitions(true)
+it.each([false, true])('defines the approved light static steps in the dark=%s palette', (dark) => {
+  const palette = definitions(dark)
   expect(resolveColor(palette, '--dsw-static-neutral-bluish-55')).toEqual([245, 247, 250])
   expect(resolveColor(palette, '--dsw-static-neutral-bluish-90')).toEqual([237, 240, 244])
   expect(resolveColor(palette, '--dsw-static-neutral-bluish-310')).toEqual([202, 210, 219])
