@@ -210,13 +210,7 @@ describe('DeepSeekFileStore', () => {
     const index = new DeepSeekUploadIndex(join(dir, 'index.json'))
     const store = new DeepSeekFileStore({ index, fetch: remote.fetchImpl, now: () => NOW })
     const first = await store.ensureUploaded(VERSION, CONNECTION, POLICY)
-    const accountConnection = { ...CONNECTION, headers: { 'x-dsh-auth-token': 'key' } }
-    const clientHeaders = { 'x-client-platform': 'desktop-win', 'x-client-version': '1.2.3' }
-    const account = await store.ensureUploaded(VERSION, accountConnection, POLICY)
-    const withIdentity = await store.ensureUploaded(VERSION, {
-      ...accountConnection, headers: { ...accountConnection.headers, ...clientHeaders }, credentialHeaders: accountConnection.headers,
-    }, POLICY)
-    expect(withIdentity).toEqual({ uploaded: false, record: account.record })
+    const account = await store.ensureUploaded(VERSION, { ...CONNECTION, headers: { 'x-dsh-auth-token': 'key' } }, POLICY)
     const replacement = await store.ensureUploaded(VERSION, { ...CONNECTION, headers: { 'x-api-key': 'new-key' } }, POLICY)
     expect(new Set([first.record.scope, account.record.scope, replacement.record.scope]).size).toBe(3)
     const combined = await store.ensureUploaded(VERSION, { ...CONNECTION, headers: { a: 'one', b: 'two' } }, POLICY)
@@ -340,11 +334,7 @@ describe('DeepSeekFileStore', () => {
     let lists = 0
     let attempts = 0
     const full = Promise.withResolvers<undefined>()
-    const credentialHeaders = { 'x-dsh-auth-token': 'fixture-token' }
-    const accountAuth = { headers: { ...credentialHeaders, 'x-client-platform': 'web' }, credentialHeaders }
-    const sentHeaders: Headers[] = []
     const fetchImpl: typeof fetch = async (url, init) => {
-      sentHeaders.push(new Headers(init?.headers))
       if (init?.method === 'POST') {
         const ordinal = ++attempts
         if (stored.size === 3) {
@@ -374,7 +364,6 @@ describe('DeepSeekFileStore', () => {
     try {
       const route = adapter({ baseURL: messages.url, fileQuotaCleanupBatch: batch }, {
         resolveAttachments: () => attachments, resolveFiles: () => store,
-        resolveAuth: async () => accountAuth,
       })
       await chunks(route.stream(options({
         model: 'deepseek-flash',
@@ -383,9 +372,6 @@ describe('DeepSeekFileStore', () => {
       expect(deleted.toSorted()).toEqual(['old-1', 'old-2', 'old-3'])
       expect(lists).toBe(3 / batch)
       expect(attempts).toBe(6)
-      for (const headers of sentHeaders) {
-        expect(Object.fromEntries(headers)).toMatchObject(accountAuth.headers)
-      }
       expect(messages.requests).toHaveLength(1)
       const body = JSON.stringify(messages.requests[0]!.body)
       const wireIds = [...body.matchAll(/"file_id":"([^"]+)"/gu)].map(match => match[1])

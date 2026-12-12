@@ -242,7 +242,7 @@ async function answerQuestion(
     const waterfall = createWaterfallRequest(
       opening === undefined ? undefined : Date.now() + opening.value.remainingMs,
       claimSignal,
-      (channel, withdrawn) => { card.pending.detachWaterfall(channel, withdrawn) },
+      (channel) => { card.pending.detachWaterfall(channel) },
     )
     // Cancellation may win between the first claim frame and this continuation.
     // The request has already settled, so its channel must never reach the card.
@@ -252,8 +252,6 @@ async function answerQuestion(
     if (iterator !== undefined) {
       claimEnded = (async () => {
         await iterator.next()
-        // The Host stopped waiting before this Client settled the request.
-        card.pending.detachWaterfall(waterfall.channel, true)
         throw new Error('the foreground question wait ended')
       })()
     }
@@ -388,14 +386,7 @@ export function apply(ctx: ClientContext): void {
         pendingInteraction instanceof PendingQuestion ? pendingInteraction : null,
       locale: NS,
       store: questionDraftStore,
-      inject: (sessionId: SessionId) => ({
-        keyedHooks: { questionCard: (key: string) => cards.source(key) },
-        appendToDraft: (text: string): void => {
-          const binding = ctx.sessions.binding(sessionId)
-          if (binding === undefined) return
-          binding.ctx.get('conversation')?.input.requestDraftInitialization(binding, { prompt: text, whenDraftExists: 'append' })
-        },
-      }),
+      inject: () => ({ keyedHooks: { questionCard: (key: string) => cards.source(key) } }),
       children: { 'conversation.plan-review.actions': { kind: 'list', scope: 'session' } },
     },
     QuestionComposer,

@@ -1,5 +1,5 @@
 /**
- * Session working directories, durable changes, and change notices.
+ * Session working directories, durable changes, and model context.
  * @module @deepseek-ai/dsh-working-directory
  */
 
@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-fs'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import { WorkingDirectoryError } from './error.ts'
 
 export type * from './types.ts'
@@ -63,21 +64,21 @@ declare module '@deepseek-ai/dsh-session/types' {
       cwd: string
     }
     /**
-     * Host move of the Session's directory, or a selection of the execution host its Agent's following
+     * Host move of the Session's directory, or a selection of the tool environment its Agent's following
      * calls target; the immutable Session header retains the original project. An event without
-     * `host` selects the local host, so a Host move returns tool calls to it.
+     * `environment` selects the local environment, so a Host move returns tool calls to it.
      */
     'workspace-root/change': {
       /** Absolute local directory the Session works in from this event on. */
       cwd: string
       /**
-       * Non-local execution host that the Agent's following tool calls target, and the absolute directory
-       * on it that their relative paths resolve against. Directory readers ignore it.
+       * Non-local tool environment that the Agent's following tool calls target, and the absolute directory
+       * in it that their relative paths resolve against. Directory readers ignore it.
        */
-      host?: {
-        /** Execution host handle. */
+      environment?: {
+        /** Environment handle. */
         id: string
-        /** Absolute directory on the host. */
+        /** Absolute directory in the environment. */
         cwd: string
       }
     }
@@ -99,7 +100,7 @@ export interface Config {
  * model could move the directory do not move it.
  */
 export class WorkingDirectoryService extends Service {
-  static inject = ['fs', 'sessionProjections']
+  static inject = ['fs', 'sessionProjections', 'systemPrompt']
 
   static Config: z<Config> = z.object({
     defaultDirectory: z.string(),
@@ -112,7 +113,7 @@ export class WorkingDirectoryService extends Service {
   private readonly lifecycle = new AbortController()
 
   private workingDirectoryProjectionHandle!: ProjectionHandle<string | null>
-  private hostProjectionHandle!: ProjectionHandle<{ readonly id: string; readonly cwd: string } | null>
+  private environmentProjectionHandle!: ProjectionHandle<{ readonly id: string; readonly cwd: string } | null>
 
   constructor(ctx: Context, config: Config) {
     super(ctx, 'workingDirectory')
@@ -132,21 +133,42 @@ export class WorkingDirectoryService extends Service {
       apply: (state, event) => event.type === 'workspace-root/change' ? event.data.cwd : state,
       wire: { viewSchema: directorySchema, view: state => state },
     })
-    const hostSchema = zod.object({ id: zod.string().min(1), cwd: zod.string() }).nullable()
-    this.hostProjectionHandle = await ctx.sessionProjections.register({
-      key: 'workingDirectoryHost',
+    const environmentSchema = zod.object({ id: zod.string().min(1), cwd: zod.string() }).nullable()
+    this.environmentProjectionHandle = await ctx.sessionProjections.register({
+      key: 'workingDirectoryEnvironment',
       stateVersion: 1,
-      stateSchema: hostSchema,
+      stateSchema: environmentSchema,
       init: () => null,
       apply: (state, event) => {
         if (event.type !== 'workspace-root/change') return state
-        const { host } = event.data
-        if (host === undefined) return null
-        return state?.id === host.id && state.cwd === host.cwd ? state : { id: host.id, cwd: host.cwd }
+        const { environment } = event.data
+        if (environment === undefined) return null
+        return state?.id === environment.id && state.cwd === environment.cwd ? state : { id: environment.id, cwd: environment.cwd }
       },
       // `apply` keeps the state's reference while the selection is unchanged, so the view publishes only real changes.
-      wire: { viewSchema: hostSchema, view: state => state, summary: false },
+      wire: { viewSchema: environmentSchema, view: state => state, summary: false },
     })
+    ctx.systemPrompt.context({
+      name: 'working-directory:current',
+      order: ctx.systemPrompt.getContextOrder('WORKING_DIRECTORY'),
+      required: true,
+      interpolate: false,
+      text: context => context.agent === undefined ? '' : this.contextText(context.agent.session),
+    })
+    ctx.on('system-prompt/assemble', async (_assembly, context, next) => {
+      if (context.agent === undefined) return next()
+      await this.ensure(context.agent, context.signal)
+      const assembly = await next()
+      this.lifecycle.signal.throwIfAborted()
+      const text = this.contextText(context.agent.session)
+      const contribution = assembly.contexts.find(entry => entry.name === 'working-directory:current')
+      if (contribution === undefined) assembly.contexts.unshift({ name: 'working-directory:current', text, interpolate: false })
+      else {
+        contribution.text = text
+        contribution.interpolate = false
+      }
+      return assembly
+    }, { prepend: true })
     ctx.effect(() => async () => {
       this.lifecycle.abort(new WorkingDirectoryError('working-directory service disposed', 'WORKING_DIRECTORY_UNAVAILABLE'))
       await Promise.allSettled(this.operations)
@@ -165,14 +187,14 @@ export class WorkingDirectoryService extends Service {
   }
 
   /**
-   * Read the execution host the Session's last `workspace-root/change` selected, without I/O. Project
+   * Read the tool environment the Session's last `workspace-root/change` selected, without I/O. Project
    * discovery that follows the Agent's tool calls reads its files there instead of in {@link get}.
    * @param session - Session whose selection is requested.
-   * @returns the execution host handle and its absolute directory, or undefined while the local host is
+   * @returns the environment handle and its absolute directory, or undefined while the local environment is
    *   selected.
    */
-  host(session: Session): { readonly id: string; readonly cwd: string } | undefined {
-    return this.hostProjectionHandle.stateOf(session) ?? undefined
+  environment(session: Session): { readonly id: string; readonly cwd: string } | undefined {
+    return this.environmentProjectionHandle.stateOf(session) ?? undefined
   }
 
   /**
@@ -215,8 +237,7 @@ export class WorkingDirectoryService extends Service {
    * @param path - absolute path or a path relative to its current directory.
    * @param signal - cancellation before the durable change.
    * @returns the canonical absolute directory, committed before fulfillment.
-   * A notice failure is warned and leaves the committed directory, which `dsh-working-directory-context` names in
-   * the next request.
+   * A notice failure is warned; the next request still receives the committed directory.
    * @throws {@link WorkingDirectoryError} `WORKING_DIRECTORY_INVALID` for an empty path and
    *   `WORKING_DIRECTORY_NOT_FOUND` when the path is not an existing directory, or the rejection of a
    *   `working-directory/access` listener.
@@ -228,6 +249,10 @@ export class WorkingDirectoryService extends Service {
       this.commit(agent, directory, false, control)
       return directory
     }))
+  }
+
+  private contextText(session: Session): string {
+    return `Current working directory: ${JSON.stringify(this.get(session))}.`
   }
 
   private async directory(

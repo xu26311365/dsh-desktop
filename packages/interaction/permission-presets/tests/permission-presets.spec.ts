@@ -1,12 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
-import {
-  checkpointRowsOf, createDetachedSession, createUnpublishedSession, MemorySessionDataService,
-  mountAgentLoopTestDependencies, mountAgentLoopTestHarness,
-} from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUnpublishedSession, MemorySessionDataService, mountAgentLoopTestDependencies, mountAgentLoopTestHarness, replaySessionFixture } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { Context } from '@deepseek-ai/cordis'
 import {
   SessionId,
-  SessionSeq,
+  SessionLogOffset,
 } from '@deepseek-ai/dsh-session'
 import SessionStore, { type Session } from '@deepseek-ai/dsh-session-store'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
@@ -84,8 +81,8 @@ async function mountedStore(options: { approvalDefault?: ApprovalPolicy | undefi
 describe('permission preset fold', () => {
   it('folds the latest preset selection and steps over unrelated events', async () => {
     const ctx = await mounted()
-    const session = await createDetachedSession(ctx, { id: brandString<SessionId>('sess-fold') })
-    const presetOf = () => checkpointRowsOf(ctx, session).permissions?.val
+    const session = await freshSession(fixtureCtx, 'sess-fold')
+    const presetOf = () => ctx.sessionProjections.checkpoint(session).permissions?.val
     expect(presetOf()).toMatchObject({ preset: null })
     session.append('permission/preset', { preset: 'danger-full-access' })
     session.append('permission/preset', { preset: 'workspace-write' })
@@ -94,12 +91,11 @@ describe('permission preset fold', () => {
     session.append('sandbox/mode', { mode: 'read-only' })
     expect(presetOf()).toMatchObject({ preset: 'workspace-write' })
 
-    // A Session created over a seeded log ends it with `session/end-seed`, which marks the knobs seeded.
-    const seeded = await createDetachedSession(ctx, {
-      id: brandString<SessionId>('sess-fold-seeded'),
-      seed: [{ type: 'turn/start', seq: SessionSeq(0), time: 0, data: { turn: 1 } }],
+    const stored = await freshSession(fixtureCtx, 'sess-fold-restored')
+    const restored = replaySessionFixture(fixtureCtx, {
+      id: stored.id, events: [], header: stored.header, inheritedEventCount: SessionLogOffset(0), eventState: 'detached',
     })
-    expect(checkpointRowsOf(ctx, seeded).permissions?.val).toMatchObject({ seeded: true })
+    expect(ctx.sessionProjections.checkpoint(restored).permissions?.val).toMatchObject({ seeded: true })
   })
 })
 

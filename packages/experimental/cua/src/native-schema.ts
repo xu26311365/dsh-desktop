@@ -56,8 +56,7 @@ export function nativeProtocol(
         variant.required = [...new Set([...(variant.required ?? []), ...(extra.required ?? [])])]
       }
     }
-    // A request that carries `prepare: true` asks the helper for the prepare frame of this request.
-    schema.properties = { id: { type: 'string' }, ...schema.properties, prepare: { type: 'boolean' } }
+    schema.properties = { id: { type: 'string' }, ...schema.properties }
     schema.required = ['id', 'method', 'params']
     // Each embedded resource resolves its recursive JSON value references against its own definitions.
     if (schema.$defs) schema.$id = `urn:deepseek-harness:cua:request:${method}`

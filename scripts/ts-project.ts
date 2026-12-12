@@ -114,10 +114,7 @@ export class TypeScriptProject {
    * @param projectRoot - repository root the program is seeded and reported from.
    * @param face - which compiler face aggregate to flatten.
    */
-  readonly projectRoot: string
-
-  constructor(projectRoot: string, face: CompilerFace = 'host') {
-    this.projectRoot = projectRoot
+  constructor(readonly projectRoot: string, face: CompilerFace = 'host') {
     const graph = loadProjectGraph(projectRoot, face)
     this.program = ts.createProgram(graph.rootNames, semanticCompilerOptions(graph.options))
     this.checker = this.program.getTypeChecker()

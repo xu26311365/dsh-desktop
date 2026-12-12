@@ -217,7 +217,7 @@ export function apply(ctx: Context, config: Config): void {
     const providerSource = config.modelDiscovery === true ? ' Use a provider id listed by `list_subagent_models`.' : ''
     const definition = defineTool({
       name: toolName,
-      host: 'independent',
+      environment: 'independent',
       guidance: {
         section: DELEGATION_SECTION,
         order: 'TOOL_SUBAGENT',
@@ -226,7 +226,7 @@ export function apply(ctx: Context, config: Config): void {
       },
       description: wording.description
         + ' This tool starts an independently managed subagent and immediately returns its name. If you are still online when it finishes, the runtime automatically delivers its completion notice. The notice includes the final answer unless the child sent you a message just before finishing.'
-        + (subagentProvider.continuable === true
+        + (subagentProvider.prepareContinuable !== undefined
           ? ' Use `send_message` to steer it while running or continue its conversation after it finishes.'
           : ' This backend does not accept follow-up messages.')
         + (modelSelectionEnabled && subagentProvider.inheritsParentContext
@@ -316,7 +316,7 @@ export function apply(ctx: Context, config: Config): void {
           modelSelectionPolicy,
           parentOptions,
         )
-        if (subagentProvider.continuable !== true && requiresRoutePreflight) {
+        if (subagentProvider.prepareContinuable === undefined && requiresRoutePreflight) {
           const llm = ctx.get('llm')
           if (llm === undefined) {
             throw new ToolContextUnavailableError('cannot resolve the selected child LLM route because the `llm` service is unavailable')

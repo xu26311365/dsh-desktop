@@ -10,8 +10,6 @@ export interface AccountStubOptions {
   readonly reject?: (token: string) => void | Promise<void>
   /** The sign-out signal released credentials carry; without one they carry a signal that never aborts. */
   readonly signedOut?: AbortSignal
-  /** Optional client identity supplied alongside the fixture token. */
-  readonly clientHeaders?: Readonly<Record<string, string>>
 }
 
 /**
@@ -26,10 +24,8 @@ export function accountStub(options: AccountStubOptions): DeepSeekAccount {
     async resolveRequestCredential(url) {
       const token = await options.token(url)
       if (token === undefined || token.length === 0) return undefined
-      const credentialHeaders = { [ACCOUNT_TOKEN_HEADER]: token }
       return {
-        headers: { ...options.clientHeaders, ...credentialHeaders },
-        credentialHeaders: options.clientHeaders === undefined ? undefined : credentialHeaders,
+        headers: { [ACCOUNT_TOKEN_HEADER]: token },
         revoked: signedOut,
         reject: async () => {
           try { await options.reject?.(token) }

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
-import { type SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
+import { type ContinuableCreateSpec, type SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import { onTestFinished } from 'vitest'
 
 /**
@@ -41,24 +41,21 @@ export async function startTestActivation(
 }
 
 /**
- * Start through a temporary continuable provider.
+ * Supply a test-selected seed through a temporary preparation provider.
  * @param request - child task and exact live parent.
- * @param options.inheritsParentContext - whether the manager forks the parent's conversation into the child.
+ * @param prepared - detached local creation inputs.
  * @returns The published local activation and assertion aliases.
  */
-export function startPreparedActivation(
-  request: SubagentStartRequest,
-  { inheritsParentContext = false }: { inheritsParentContext?: boolean } = {},
-) {
+export function startPreparedActivation(request: SubagentStartRequest, prepared: ContinuableCreateSpec = {}) {
   const ctx = request.parent.ctx
   const provider = `prepared-${randomUUID()}`
   const unregister = ctx.get('subagents')!.registerProvider({
     name: provider,
     capabilities: {
-      agentOptions: true, agentPreset: !inheritsParentContext, outputSchema: true, depthLimit: true,
+      agentOptions: true, agentPreset: prepared.seed === undefined, outputSchema: true, depthLimit: true,
     },
-    inheritsParentContext,
-    continuable: true,
+    inheritsParentContext: prepared.seed !== undefined,
+    prepareContinuable: () => Promise.resolve(prepared),
   })
   return startTestActivation(ctx, provider, request).finally(() => { unregister() })
 }

@@ -221,7 +221,7 @@ describe('PluginManagerController', () => {
     expect(state().packages[0]!.error).toBeUndefined()
   })
 
-  it('starts idle, reads the bundles and entries on first use without the inventory, and folds concurrent loads', async () => {
+  it('starts idle, reads the inventory then the bundles and entries on first use, and folds concurrent loads', async () => {
     const gate = deferred<ReturnType<typeof ok<BundleInfo[]>>>()
     const { plugins, inventory, face, state, controller } = bench({
       listBundles: vi.fn().mockReturnValueOnce(gate.promise).mockResolvedValue(ok([BUNDLE])),
@@ -236,7 +236,7 @@ describe('PluginManagerController', () => {
     await mid
     expect(state().status).toBe('ready')
     expect(state().packages).toEqual([packageView(BUNDLE, PLUGINS)])
-    expect(inventory.list).not.toHaveBeenCalled()
+    expect(inventory.list).toHaveBeenCalledTimes(2)
     expect(plugins.listBundles).toHaveBeenCalledTimes(2)
     expect(plugins.listPlugins).toHaveBeenCalledTimes(2)
     face.ensure()
@@ -266,7 +266,7 @@ describe('PluginManagerController', () => {
     expect(state().packages[0]?.version).toBe('0.17.0')
     expect(state().status).toBe('ready')
     expect(state().notice).toBeNull()
-    expect(inventory.list).not.toHaveBeenCalled()
+    expect(inventory.list).toHaveBeenCalledTimes(2)
     expect(plugins.listBundles).toHaveBeenCalledTimes(2)
     expect(plugins.listPlugins).toHaveBeenCalledTimes(2)
   })
@@ -274,11 +274,11 @@ describe('PluginManagerController', () => {
   it.each(['refused', 'rejected'] as const)('keeps cached packages ready after a %s refresh and clears its toast when retry starts', async (failure) => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
-    const { plugins, face, state, controller } = bench()
+    const { inventory, plugins, face, state, controller } = bench()
     await controller.load()
     const packages = state().packages
-    if (failure === 'refused') plugins.listBundles.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
-    else plugins.listBundles.mockRejectedValueOnce(new Error('transport down'))
+    if (failure === 'refused') inventory.list.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
+    else inventory.list.mockRejectedValueOnce(new Error('transport down'))
     face.refresh()
     await vi.advanceTimersByTimeAsync(400)
     expect(state().refreshStatus).toBe('idle')
@@ -290,12 +290,12 @@ describe('PluginManagerController', () => {
     expect(state()).toMatchObject({ status: 'ready', refreshStatus: 'refreshing', notice: null })
     expect(state().packages).toBe(packages)
     await vi.advanceTimersByTimeAsync(0)
-    expect(plugins.listBundles).toHaveBeenCalledTimes(3)
+    expect(plugins.listBundles).toHaveBeenCalledTimes(2)
     gate.resolve(ok([BUNDLE]))
     await vi.advanceTimersByTimeAsync(400)
     expect(state().refreshStatus).toBe('idle')
     expect(state()).toMatchObject({ status: 'ready', notice: null })
-    plugins.listBundles.mockResolvedValueOnce(refused('gateway/internal', 'offline again'))
+    inventory.list.mockResolvedValueOnce(refused('gateway/internal', 'offline again'))
     face.refresh()
     await vi.advanceTimersByTimeAsync(400)
     expect(state().notice).toEqual({ kind: 'refresh-failed', seq: 2 })
@@ -306,10 +306,10 @@ describe('PluginManagerController', () => {
   it.each(['refused', 'rejected'] as const)('keeps a %s first refresh failure inline without a toast', async (failure) => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
-    const listBundles = failure === 'refused'
+    const inventory = failure === 'refused'
       ? vi.fn().mockResolvedValueOnce(refused('gateway/internal', 'offline'))
       : vi.fn().mockRejectedValueOnce(new Error('transport down'))
-    const { face, state } = bench({ listBundles })
+    const { face, state } = bench({ inventory })
     face.refresh()
     await vi.advanceTimersByTimeAsync(400)
     expect(state().refreshStatus).toBe('failed')
@@ -319,10 +319,10 @@ describe('PluginManagerController', () => {
   it('treats an empty successful inventory as cached for refresh failures', async () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
-    const { plugins, face, state, controller } = bench({ listBundles: vi.fn().mockResolvedValue(ok([])) })
+    const { inventory, face, state, controller } = bench({ listBundles: vi.fn().mockResolvedValue(ok([])) })
     await controller.load()
     expect(state().packages).toEqual([])
-    plugins.listBundles.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
+    inventory.list.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
     face.refresh()
     await vi.advanceTimersByTimeAsync(400)
     expect(state().refreshStatus).toBe('idle')
@@ -332,13 +332,12 @@ describe('PluginManagerController', () => {
   it('forgets cached inventory when the managed profile becomes unavailable', async () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
-    const { inventory, plugins, face, state, controller } = bench()
+    const { inventory, face, state, controller } = bench()
     await controller.load()
-    plugins.listBundles.mockResolvedValueOnce(refused('gateway/definition-unavailable', 'its strict definition was withdrawn and SRC fallback is forbidden'))
     inventory.list.mockResolvedValueOnce(ok({ entries: [], managementAvailable: false }))
     await controller.load()
     expect(state()).toMatchObject({ status: 'unavailable', packages: [] })
-    plugins.listBundles.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
+    inventory.list.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
     face.refresh()
     await vi.advanceTimersByTimeAsync(400)
     expect(state().refreshStatus).toBe('failed')
@@ -367,7 +366,8 @@ describe('PluginManagerController', () => {
     vi.useFakeTimers()
     onTestFinished(() => { vi.useRealTimers() })
     const { plugins, face, state, controller } = bench({
-      listBundles: vi.fn().mockResolvedValueOnce(refused('gateway/internal', 'offline')).mockResolvedValue(ok([BUNDLE])),
+      inventory: vi.fn().mockResolvedValueOnce(refused('gateway/internal', 'offline'))
+        .mockResolvedValue(ok({ entries: [], managementAvailable: true })),
     })
     face.refresh()
     await vi.advanceTimersByTimeAsync(400)
@@ -376,7 +376,7 @@ describe('PluginManagerController', () => {
     plugins.listBundles.mockReturnValueOnce(gate.promise)
     const loading = controller.load()
     await vi.advanceTimersByTimeAsync(0)
-    expect(plugins.listBundles).toHaveBeenCalledTimes(2)
+    expect(plugins.listBundles).toHaveBeenCalledOnce()
     expect(state().refreshStatus).toBe('failed')
     gate.resolve(ok([BUNDLE]))
     await loading
@@ -469,18 +469,14 @@ describe('PluginManagerController', () => {
     const { inventory, plugins, face, state, controller } = bench()
     await controller.load()
     expect(state().packages).toHaveLength(1)
-    // A Host without the plugin manager refuses every manager read.
-    plugins.listBundles.mockResolvedValueOnce(refused('gateway/invocation-unavailable', 'no active Remote method exports this endpoint'))
     inventory.list.mockResolvedValueOnce(ok({ entries: [] }))
     await controller.load()
     expect(state()).toMatchObject({ status: 'unavailable', packages: [] })
-    plugins.listBundles.mockResolvedValueOnce(refused('gateway/invocation-unavailable', 'no active Remote method exports this endpoint'))
     inventory.list.mockResolvedValueOnce(refused('gateway/internal', 'offline'))
     await controller.load()
     expect(state().status).toBe('error')
     await controller.load()
     expect(state().status).toBe('ready')
-    expect(inventory.list).toHaveBeenCalledTimes(2)
     plugins.listPlugins.mockResolvedValueOnce(refused('gateway/internal', 'offline') as never)
     await controller.load()
     expect(state()).toMatchObject({ status: 'error', packages: [packageView(BUNDLE, PLUGINS)] })
@@ -1462,17 +1458,14 @@ describe('PluginManagerController', () => {
     expect(state()).toBe(before)
   })
 
-  it('drops an inventory read that settles after disposal', async () => {
+  it('drops a read that settles after disposal', async () => {
     const gate = deferred<ReturnType<typeof ok<{ entries: never[]; managementAvailable: boolean }>>>()
-    const { inventory, state, controller } = bench({
-      listBundles: vi.fn().mockResolvedValueOnce(refused('gateway/internal', 'offline')),
-      inventory: vi.fn().mockReturnValueOnce(gate.promise),
-    })
+    const { state, controller } = bench({ inventory: vi.fn().mockReturnValueOnce(gate.promise) })
     const loading = controller.load()
-    await vi.waitFor(() => { expect(inventory.list).toHaveBeenCalledOnce() })
+    await Promise.resolve()
     const before = state()
     controller.dispose()
-    gate.resolve(ok({ entries: [], managementAvailable: false }))
+    gate.resolve(ok({ entries: [], managementAvailable: true }))
     await loading
     expect(state()).toBe(before)
   })

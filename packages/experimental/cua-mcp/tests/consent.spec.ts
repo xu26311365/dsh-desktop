@@ -6,9 +6,8 @@ import { approveAll, CONSENT_MODES, createConsentAnswerer, elicitAnswer, type El
 
 const approval: AskUserQuestionItem = {
   id: 'cua-app-access', question: 'Allow computer use to control Notes?', detail: 'The session may read and operate the application.',
-  options: [{ label: 'Allow for this session' }, { label: 'Deny' }, { label: 'Always allow' }, { label: 'Always deny' }],
-  intent: { kind: 'approval', approve: 'Allow for this session', reject: 'Deny',
-    remember: { approve: 'Always allow', reject: 'Always deny' } },
+  options: [{ label: 'Allow for this session' }, { label: 'Deny' }, { label: 'Always allow' }],
+  intent: { kind: 'approval', approve: 'Allow for this session', reject: 'Deny', always: 'Always allow' },
 }
 const generic: AskUserQuestionItem = { id: 'format', question: 'Which format?', options: [{ label: 'CSV' }, { label: 'JSON' }] }
 const agent = { id: 'connection' } as Agent
@@ -44,7 +43,7 @@ describe('elicit mode', () => {
     expect(await elicitAnswer(forwarding, approval, signal)).toEqual({ id: 'cua-app-access', selected: ['Always allow'] })
     expect(elicit).toHaveBeenCalledWith(
       'Allow computer use to control Notes?\n\nThe session may read and operate the application.',
-      ['Allow for this session', 'Deny', 'Always allow', 'Always deny'], signal,
+      ['Allow for this session', 'Deny', 'Always allow'], signal,
     )
     expect(await elicitAnswer(client({ action: 'accept', content: { decision: 'JSON' } }).client, generic, undefined))
       .toEqual({ id: 'format', selected: ['JSON'] })

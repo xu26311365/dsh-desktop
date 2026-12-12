@@ -5,6 +5,7 @@ enum NativeProtocol {
     static let fields: [String: Set<String>] = [
         "activate": ["appHandle"],
         "applicationIcons": ["paths"],
+        "clearWindowActivity": [],
         "click": ["appHandle", "clickCount", "elementId", "holdMs", "modifiers", "mouseButton", "snapshotId", "useSystemInput", "windowId", "x", "y"],
         "drag": ["appHandle", "durationMs", "fromX", "fromY", "modifiers", "mouseButton", "snapshotId", "steps", "toX", "toY", "useSystemInput", "windowId"],
         "findApps": ["maxAppMatches", "query"],
@@ -32,8 +33,7 @@ enum NativeProtocol {
         "sendKeyEvent": ["appHandle", "direction", "key", "useSystemInput", "windowId"],
         "setValue": ["appHandle", "elementId", "snapshotId", "value", "windowId"],
         "show": ["appHandle", "windowId"],
-        "startCompanion": ["kind", "socket"],
-        "takeWindowActivity": ["readKey"],
+        "takeWindowActivity": ["appHandle", "observations"],
         "toggleMouse": ["appHandle", "direction", "mouseButton", "useSystemInput", "windowId"],
         "typeText": ["appHandle", "text", "windowId"],
     ]

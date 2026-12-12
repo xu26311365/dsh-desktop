@@ -1,6 +1,5 @@
 /** Exact decoders for non-CDP Inspector query frames. */
 
-import { parseStallProfileSummaries } from './stalls.ts'
 import { parseCordisRuntimeTree } from '../../../cordis/model.ts'
 import { isPlainObject } from '../../../json.ts'
 import { exactKeys, exactObject, wireId } from '../../../validation.ts'
@@ -96,10 +95,10 @@ export function parseInspectorQueryResponseFrame(value: unknown): InspectorQuery
 
 function parseQuery(value: unknown): InspectorQuery {
   const record = exactObject(value, ['op'], 'Inspector query')
-  if (record.op !== 'cordis-tree/get' && record.op !== 'stall-profiles/list') {
+  if (record.op !== 'cordis-tree/get') {
     throw new Error(`inspector protocol: unknown query operation ${JSON.stringify(record.op)}`)
   }
-  return { op: record.op }
+  return { op: 'cordis-tree/get' }
 }
 
 function parseResult(value: unknown): InspectorQueryResult {
@@ -110,9 +109,6 @@ function parseResult(value: unknown): InspectorQueryResult {
     case 'cordis-tree/get':
       exactKeys(value, ['op', 'tree'], 'Cordis tree query result')
       return { op: 'cordis-tree/get', tree: parseCordisRuntimeTree(value.tree) }
-    case 'stall-profiles/list':
-      exactKeys(value, ['op', 'profiles'], 'stall profiles query result')
-      return { op: 'stall-profiles/list', profiles: parseStallProfileSummaries(value.profiles) }
     default:
       throw new Error(`inspector protocol: unknown query result ${JSON.stringify(value.op)}`)
   }

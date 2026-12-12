@@ -53,8 +53,7 @@ describe('desktop feed metadata headers', () => {
   })
 
   it('rejects unsupported platforms and architectures instead of guessing wire names', () => {
-    expect(resolveDesktopFeedPlatform('linux')).toBe('desktop-linux')
-    expect(() => resolveDesktopFeedPlatform('freebsd')).toThrow(/unsupported feed platform/u)
+    expect(() => resolveDesktopFeedPlatform('linux')).toThrow(/unsupported feed platform linux/u)
     expect(() => resolveDesktopFeedArch('ia32')).toThrow(/unsupported feed architecture ia32/u)
   })
 

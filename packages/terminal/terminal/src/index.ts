@@ -33,7 +33,6 @@ export type {
   TerminalSendRead,
   TerminalSendRequest,
   TerminalSendResult,
-  TerminalSessionControl,
   TerminalSessionSnapshot,
   TerminalSessionStatus,
   TerminalSignal,
@@ -383,7 +382,6 @@ export class TerminalSessionService extends Service {
       type: record.type,
       ...record.session.pid !== undefined ? { pid: record.session.pid } : {},
       status: record.session.status(),
-      ...record.session.control !== undefined ? { control: record.session.control } : {},
       ...motd !== undefined ? { motd } : {},
     }
   }

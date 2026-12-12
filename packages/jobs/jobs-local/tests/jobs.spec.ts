@@ -15,7 +15,7 @@ import type {
   JobErrorCode, JobEvent, JobEventFilter, JobHandle, JobHooks, JobKind, JobOutcome, JobOutputSource, JobSpec, JobView,
 } from '@deepseek-ai/dsh-jobs'
 import LocalJobRegistry, { type Config as JobsConfig } from '@deepseek-ai/dsh-jobs-local'
-import { createDetachedSession, unsupportedModel, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUnpublishedSession, MemorySessionDataService, unsupportedModel, unsupportedInbox } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 vi.mock('node:crypto', async (importOriginal) => {
@@ -46,7 +46,9 @@ async function stubAgent(ctx: Context, rawId: string, presetScope?: ScopeKey): P
     bindScopeParent(key, presetScope)
     agentCtx = createScope(scopeFiber.ctx, key).ctx
   }
-  const session = await createDetachedSession(ctx, { id })
+  const fixtureCtx = ctx.isolate('sessionData')
+  await fixtureCtx.plugin(MemorySessionDataService)
+  const session = await createUnpublishedSession(fixtureCtx, { id })
   const agent = {
     id,
     options: {},

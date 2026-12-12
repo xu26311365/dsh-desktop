@@ -4,7 +4,7 @@
  * @module @deepseek-ai/dsh-agent-instructions/render
  */
 
-import * as nodePath from 'node:path'
+import { basename, dirname, sep } from 'node:path'
 import {
   AGENTS_HOME_ENV,
   DEFAULT_AGENTS_HOME_DISPLAY,
@@ -72,18 +72,8 @@ export interface ChangeRenderItem {
   file: LoadedInstructionFile
 }
 
-/** Names of the hosts that hold instruction files, which instruction headings give while the model can switch hosts. */
-export interface InstructionHosts {
-  /** Host of this machine's user-global files. */
-  readonly userGlobal: string
-  /** Host of the project checkout. */
-  readonly project: string
-}
-
 interface RenderStyle {
   intro: string
-  /** The path that a heading and the budget marker give for a file. */
-  path: (displayPath: string) => string
   section(file: LoadedInstructionFile): string
 }
 
@@ -107,8 +97,8 @@ function escapeInstructionFrameBody(body: string): string {
   return body.replaceAll(SYSTEM_REMINDER_CLOSE, '<\\/system-reminder>')
 }
 
-function sectionText(file: LoadedInstructionFile, path: string): string {
-  return `Instructions from: ${path}\n\n${file.content}`
+function sectionText(file: LoadedInstructionFile): string {
+  return `Instructions from: ${file.displayPath}\n\n${file.content}`
 }
 
 /** Directory component that identifies the harness-home user-global instruction scope. */
@@ -141,35 +131,21 @@ export const USER_GLOBAL_DIRECTORIES = [USER_GLOBAL_DIRECTORY, AGENTS_GLOBAL_DIR
 export const USER_GLOBAL_FILE = 'AGENTS.md'
 
 /**
- * Path functions that split and join one display path or scope directory. Only a home file of a selected execution
- * host has an absolute one, written in the path form of that host's platform; project-relative ones use this machine's.
- * @param path - model-facing instruction path or decoded scope directory.
- * @returns POSIX functions for a path that starts with `/`, Windows functions for another absolute path, and this
- *   machine's functions otherwise.
- */
-export function displayPathFunctions(path: string): nodePath.PlatformPath {
-  if (nodePath.posix.isAbsolute(path)) return nodePath.posix
-  if (nodePath.win32.isAbsolute(path)) return nodePath.win32
-  return nodePath
-}
-
-/**
  * Derive the logical instruction scope from a model-facing path.
- * @param displayPath - project-relative or user-global instruction path, or the absolute path of an execution-host home
- *   file.
- * @returns `user-global`, `agents-global`, `.`, or the containing project-relative or absolute directory.
+ * @param displayPath - project-relative or user-global instruction path.
+ * @returns `user-global`, `agents-global`, `.`, or the containing project-relative directory.
  */
 export function scopeForDisplayPath(displayPath: string): string {
   if (displayPath === `${DEFAULT_DSH_HOME_DISPLAY}/${USER_GLOBAL_FILE}`
     || displayPath === `$${DSH_HOME_ENV}/${USER_GLOBAL_FILE}`) return USER_GLOBAL_DIRECTORY
   if (displayPath === `${DEFAULT_AGENTS_HOME_DISPLAY}/${USER_GLOBAL_FILE}`
     || displayPath === `$${AGENTS_HOME_ENV}/${USER_GLOBAL_FILE}`) return AGENTS_GLOBAL_DIRECTORY
-  return displayPathFunctions(displayPath).dirname(displayPath)
+  return dirname(displayPath)
 }
 
 /**
- * Whether a decoded scope directory is one of this machine's two user-global roots.
- * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
+ * Whether a decoded scope directory is one of the two user-global roots.
+ * @param directory - `user-global`, `agents-global`, `.`, or a project-relative directory.
  * @returns true for the harness-home and shared agents-root scopes.
  */
 export function isUserGlobalDirectory(directory: string): boolean {
@@ -177,65 +153,36 @@ export function isUserGlobalDirectory(directory: string): boolean {
 }
 
 /**
- * Whether a decoded scope directory is a user-global root in the home directory of a selected execution host, such as
- * `/home/u/.dsh`. Only such a directory is absolute: project scopes are project-relative, and
- * {@link escapeProjectDisplayPath} keeps them from reading as absolute paths.
- * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
- * @returns true for an absolute directory in POSIX or Windows form.
- */
-export function isExecutionHostHomeDirectory(directory: string): boolean {
-  return nodePath.win32.isAbsolute(directory)
-}
-
-/**
- * Whether a decoded scope directory belongs to the user-global chain, whose instructions apply to all work: this
- * machine's two user-global roots, then the roots in the home directory of a selected execution host.
- * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
- * @returns false for a project scope.
- */
-export function inUserGlobalChain(directory: string): boolean {
-  return isUserGlobalDirectory(directory) || isExecutionHostHomeDirectory(directory)
-}
-
-/**
  * Candidate group of one decoded scope directory.
  *
- * The harness home and the shared agents root, then the two user-global roots
- * in the home directory of an execution host, are the ordered candidates of one
- * user-global candidate group: identical trimmed content renders once, as the
- * earliest candidate, and an unobservable candidate preserves the last-good
- * state of its group. Every project directory forms its own group.
- * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
- * @returns the shared group key of the user-global chain, or the directory itself.
+ * The harness home and the shared agents root are the ordered candidates of one
+ * user-global candidate group: identical trimmed content renders once, and an
+ * unobservable candidate preserves the last-good state of its group. Every
+ * project directory forms its own group.
+ * @param directory - `user-global`, `agents-global`, `.`, or a project-relative directory.
+ * @returns the shared group key of both user-global roots, or the directory itself.
  */
 export function instructionCandidateGroup(directory: string): string {
-  if (inUserGlobalChain(directory)) return USER_GLOBAL_DIRECTORY
-  return directory
+  return directory === AGENTS_GLOBAL_DIRECTORY ? USER_GLOBAL_DIRECTORY : directory
 }
 
 /** Directory names that {@link scopeForDisplayPath} reads as a user-global scope, not a project path. */
 const RESERVED_SCOPE_DIRECTORIES: ReadonlySet<string> = new Set(USER_GLOBAL_DIRECTORIES)
-
-/** First path component of a drive, such as `C:`, after which a separator makes a Windows path absolute. */
-const DRIVE_COMPONENT = /^[A-Za-z]:$/
 
 /**
  * Keep a project-relative path out of the user-global scope namespace.
  *
  * A project directory whose name equals a user-global scope directory would
  * otherwise resolve to the global root for probing and joins the global
- * candidate group for deduplication. A path that starts with a separator or a
- * drive component, which only a POSIX directory name such as `C:` or `\x`
- * produces, would read as an execution host's absolute home directory. Escaping
- * the collision with a leading `.` keeps the file in its own project scope.
+ * candidate group for deduplication. Escaping the collision with a leading `.`
+ * keeps the file in its own project scope.
  * @param relativePath - project-root-relative path using the platform separator.
  * @returns the path, with a leading `.` component when its first component collides.
  */
 export function escapeProjectDisplayPath(relativePath: string): string {
   const separatorIndex = relativePath.search(/[\\/]/)
   const first = separatorIndex < 0 ? relativePath : relativePath.slice(0, separatorIndex)
-  const collides = RESERVED_SCOPE_DIRECTORIES.has(first) || separatorIndex === 0 || DRIVE_COMPONENT.test(first)
-  return collides ? `.${nodePath.sep}${relativePath}` : relativePath
+  return RESERVED_SCOPE_DIRECTORIES.has(first) ? `.${sep}${relativePath}` : relativePath
 }
 
 const SCOPE_SEPARATOR = '\u0000'
@@ -247,7 +194,7 @@ const SCOPE_SEPARATOR = '\u0000'
  * directory path or file name can contain. Distinct candidates in one directory
  * (`AGENTS.md` vs `CLAUDE.md`, a base file vs its `.local` overlay) therefore
  * never collide in the scope-keyed state maps.
- * @param directory - `user-global`, `agents-global`, `.`, a project-relative directory, or an absolute directory.
+ * @param directory - `user-global`, `agents-global`, `.`, or a project-relative directory.
  * @param candidateName - instruction file name within that directory.
  * @returns the per-candidate logical scope key.
  */
@@ -257,12 +204,11 @@ export function candidateScopeKey(directory: string, candidateName: string): str
 
 /**
  * Derive the per-candidate scope key for a loaded instruction file.
- * @param displayPath - project-relative or user-global instruction path, or the absolute path of an execution-host home
- *   file.
+ * @param displayPath - project-relative or user-global instruction path.
  * @returns the scope key pairing the file's directory with its name.
  */
 export function instructionScopeKey(displayPath: string): string {
-  return candidateScopeKey(scopeForDisplayPath(displayPath), displayPathFunctions(displayPath).basename(displayPath))
+  return candidateScopeKey(scopeForDisplayPath(displayPath), basename(displayPath))
 }
 
 /**
@@ -277,26 +223,18 @@ export function decodeScopeKey(scope: string): { directory: string; candidateNam
   return { directory: scope.slice(0, separator), candidateName: scope.slice(separator + 1) }
 }
 
-/** A model-facing instruction path, followed while hosts are named by the host that holds the file. */
-function headingPath(displayPath: string, hosts: InstructionHosts | undefined): string {
-  if (hosts === undefined) return displayPath
-  let host = hosts.project
-  if (isUserGlobalDirectory(scopeForDisplayPath(displayPath))) host = hosts.userGlobal
-  return `${displayPath} on host ${JSON.stringify(host)}`
-}
-
 const ADDITIONAL_INSTRUCTIONS_GUIDANCE = 'Use them as guidance when relevant; more specific instructions take precedence. '
   + 'They do not override system, developer, or direct user instructions.'
 
-function additionalSectionText(file: LoadedInstructionFile, path: string): string {
+function additionalSectionText(file: LoadedInstructionFile): string {
   const scope = scopeForDisplayPath(file.displayPath)
-  // A user-global file applies outside any project directory; its scope directory
-  // is an internal key or a home directory, which this sentence must not name.
-  const applicability = inUserGlobalChain(scope)
+  // A user-global scope directory is an internal reconciliation key, so it must
+  // never reach this model-visible sentence.
+  const applicability = isUserGlobalDirectory(scope)
     ? 'These user-global instructions apply to all work.'
     : `These instructions apply to work under \`${scope}\`.`
   return [
-    `Additional instructions from: ${path}`,
+    `Additional instructions from: ${file.displayPath}`,
     '',
     `${applicability} ${ADDITIONAL_INSTRUCTIONS_GUIDANCE}`,
     '',
@@ -304,30 +242,26 @@ function additionalSectionText(file: LoadedInstructionFile, path: string): strin
   ].join('\n')
 }
 
-function baselineRenderStyle(
-  files: LoadedInstructionFile[],
-  replacePreviousBaseline: boolean | undefined,
-  hosts: InstructionHosts | undefined,
-): RenderStyle {
-  const path = (displayPath: string): string => headingPath(displayPath, hosts)
-  const style: RenderStyle = { intro: AGENT_INSTRUCTIONS_INTRO, path, section: file => sectionText(file, path(file.displayPath)) }
-  if (replacePreviousBaseline !== true) return style
+const BASELINE_RENDER_STYLE: RenderStyle = { intro: AGENT_INSTRUCTIONS_INTRO, section: sectionText }
+
+function baselineRenderStyle(files: LoadedInstructionFile[], replacePreviousBaseline: boolean | undefined): RenderStyle {
+  if (replacePreviousBaseline !== true) return BASELINE_RENDER_STYLE
   return {
-    ...style,
+    ...BASELINE_RENDER_STYLE,
     intro: files.length === 0
       ? EMPTY_REPLACEMENT_AGENT_INSTRUCTIONS_INTRO
       : REPLACEMENT_AGENT_INSTRUCTIONS_INTRO,
   }
 }
 
-function changedSectionText(item: ChangeRenderItem, path: string): string {
+function changedSectionText(item: ChangeRenderItem): string {
   const { change, file } = item
-  if (change.action === 'set') return additionalSectionText(file, path)
+  if (change.action === 'set') return additionalSectionText(file)
   if (change.action === 'remove') {
-    return `Instructions removed: ${path}\n\nThe previously loaded instructions from this file no longer apply.`
+    return `Instructions removed: ${change.path}\n\nThe previously loaded instructions from this file no longer apply.`
   }
   return [
-    `Updated instructions from: ${path}`,
+    `Updated instructions from: ${change.path}`,
     '',
     'This file changed after it was loaded. Use the following content instead of the previously loaded instructions from this file.',
     '',
@@ -339,55 +273,41 @@ function changedSectionText(item: ChangeRenderItem, path: string): string {
  * Render one reconciliation batch and retain only transitions that fit.
  * User-global and project transitions are budgeted as separate chains, so a
  * batch holding both can exceed `maxBytes` and is at most twice that size.
- * @param items - ordered state transitions and current file contents, each with its own display path.
+ * @param items - ordered state transitions and current file contents.
  * @param maxBytes - maximum UTF-8 bytes for each instruction chain in the rendered batch.
- * @param hosts - host names that instruction headings give; undefined gives none.
  * @returns bounded prompt text and the transitions actually represented by it.
  */
 export function renderInstructionChanges(
   items: ChangeRenderItem[],
   maxBytes: number,
-  hosts?: InstructionHosts,
 ): { text: string; changes: AgentInstructionChange[] } {
-  const byDisplayPath = new Map(items.map(item => [item.file.displayPath, item]))
-  // A removal names no host: the removed file may be on the host that the project checkout left.
-  const removed = new Set(items.filter(item => item.change.action === 'remove').map(item => item.file.displayPath))
-  const path = (displayPath: string): string => {
-    if (removed.has(displayPath)) return displayPath
-    return headingPath(displayPath, hosts)
-  }
+  const byAbsolutePath = new Map(items.map(item => [item.file.absolutePath, item]))
   const style: RenderStyle = {
     intro: '',
-    path,
     section(file) {
-      const item = byDisplayPath.get(file.displayPath)
+      const item = byAbsolutePath.get(file.absolutePath)
       /* v8 ignore next -- the renderer receives exactly the files used to construct this map. */
-      return item === undefined ? '' : changedSectionText({ ...item, file }, path(file.displayPath))
+      return item === undefined ? '' : changedSectionText({ ...item, file })
     },
   }
   const rendered = renderInstructionChains(items.map(item => item.file), maxBytes, style)
-  const represented = new Set(rendered.represented.map(file => file.displayPath))
+  const represented = new Set(rendered.represented.map(file => file.absolutePath))
   return {
     text: rendered.text,
     changes: items
-      .filter(item => represented.has(item.file.displayPath))
+      .filter(item => represented.has(item.file.absolutePath))
       .map(item => item.change),
   }
 }
 
-function markerText(
-  maxBytes: number,
-  omitted: InstructionFile[],
-  truncated: TruncatedInstruction[],
-  path: RenderStyle['path'],
-): string {
+function markerText(maxBytes: number, omitted: InstructionFile[], truncated: TruncatedInstruction[]): string {
   if (omitted.length === 0 && truncated.length === 0) return ''
   const parts: string[] = []
   if (omitted.length > 0) {
-    parts.push(`omitted ${omitted.map(file => path(file.displayPath)).join(', ')}`)
+    parts.push(`omitted ${omitted.map(file => file.displayPath).join(', ')}`)
   }
   if (truncated.length > 0) {
-    parts.push(`truncated ${truncated.map(item => `${path(item.displayPath)} from ${item.originalBytes} to ${item.includedBytes} bytes`).join(', ')}`)
+    parts.push(`truncated ${truncated.map(item => `${item.displayPath} from ${item.originalBytes} to ${item.includedBytes} bytes`).join(', ')}`)
   }
   return `Workspace instruction budget ${maxBytes} bytes: ${parts.join('; ')}`
 }
@@ -399,7 +319,7 @@ function buildInstructionText(
   truncated: TruncatedInstruction[],
   style: RenderStyle,
 ): string {
-  const marker = markerText(maxBytes, omitted, truncated, style.path)
+  const marker = markerText(maxBytes, omitted, truncated)
   const body = [marker, style.intro, ...files.map(file => style.section(file))].filter(block => block.length > 0)
   // This producer owns the complete <system-reminder> frame. Session adds no
   // wrapper; see Derived history in packages/core/session/README.md.
@@ -489,7 +409,7 @@ function renderInstructionContext(
     originalBytes,
     includedBytes: 0,
   }]
-  const compactNotice = escapeInstructionFrameBody(markerText(maxBytes, omitted, truncated, style.path))
+  const compactNotice = escapeInstructionFrameBody(markerText(maxBytes, omitted, truncated))
   const heading = withTruncatedContent(mostSpecific, 0)
   const compactWithHeading = escapeInstructionFrameBody([compactNotice, style.section(heading)].join('\n\n'))
   if (byteLength(compactWithHeading) <= maxBytes) {
@@ -501,7 +421,7 @@ function renderInstructionContext(
 }
 
 function isUserGlobalInstruction(file: InstructionFile): boolean {
-  return inUserGlobalChain(scopeForDisplayPath(file.displayPath))
+  return isUserGlobalDirectory(scopeForDisplayPath(file.displayPath))
 }
 
 /**
@@ -515,9 +435,7 @@ function isUserGlobalInstruction(file: InstructionFile): boolean {
  * omitted or truncated a file, one intro when a chain kept its frame, and the
  * sections of both chains as rendered, in their loaded order, which puts
  * user-global files first in a baseline. The single-budget rendering replaces a
- * merged frame longer than twice `maxBytes`. Files are told apart by display
- * path, because an absolute path can name one file on this machine and another
- * on an execution host.
+ * merged frame longer than twice `maxBytes`.
  */
 function renderInstructionChains(
   files: LoadedInstructionFile[],
@@ -537,9 +455,9 @@ function renderInstructionChains(
   // Merged records and sections keep the loaded order, so a reconciliation batch
   // renders its items in one order whether or not it fits a single budget.
   const inLoadedOrder = <T extends InstructionFile>(records: T[]): T[] => {
-    const byPath = new Map(records.map(record => [record.displayPath, record]))
+    const byPath = new Map(records.map(record => [record.absolutePath, record]))
     return files.flatMap((file) => {
-      const record = byPath.get(file.displayPath)
+      const record = byPath.get(file.absolutePath)
       return record === undefined ? [] : [record]
     })
   }
@@ -566,16 +484,15 @@ function renderInstructionChains(
 /**
  * Render a baseline together with the exact source files semantically represented in it.
  * @param files - loaded files ordered from broadest to most specific.
- * @param options - per-chain rendering byte budget, whether this baseline supersedes a visible predecessor, and the
- *   host names that instruction headings give.
+ * @param options - per-chain rendering byte budget and whether this baseline supersedes a visible predecessor.
  * @returns bounded public rendering plus files with surviving content, including genuinely empty files.
  * @internal
  */
 export function renderAgentInstructionSet(
   files: LoadedInstructionFile[],
-  options: { maxBytes: number; replacePreviousBaseline?: boolean; hosts?: InstructionHosts | undefined },
+  options: { maxBytes: number; replacePreviousBaseline?: boolean },
 ): { rendered: RenderedAgentInstructions; included: LoadedInstructionFile[] } {
-  const style = baselineRenderStyle(files, options.replacePreviousBaseline, options.hosts)
+  const style = baselineRenderStyle(files, options.replacePreviousBaseline)
   const { text, omitted, truncated, represented } = renderInstructionChains(files, options.maxBytes, style)
   return { rendered: { text, omitted, truncated }, included: represented }
 }

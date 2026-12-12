@@ -31,7 +31,7 @@ async function setup(script: Script) {
   const adapter = new MockAdapter(script)
   await mountAgentLoopTestDependencies(ctx)
   await mountLocalActivations(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, { agents: [] })
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
   await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -213,16 +213,23 @@ describe('dsh-subagent-spawn-in-process', () => {
     expect(result.stopReason).toBe('aborted')
   })
 
-  it('declares continuable children that start without parent context', async () => {
+  it('the provider supplies fresh local preparation for managed activations', async () => {
     const { ctx, parent } = await setup([textResponse('x')])
     const run = await start(ctx, 'spawn', { prompt: [{ type: 'text', text: 'p' }], parent })
     expect('steer' in run).toBe(false)
     expect('resume' in run).toBe(false)
     await run.result
+    // The spawn provider DOES advertise continuable creation, and — because a
+    // spawned child starts fresh — contributes no seed.
     const provider = ctx.subagents.getProvider('spawn')!
-    expect(provider.continuable).toBe(true)
-    expect(provider.inheritsParentContext).toBe(false)
-    expect(run.localAgent.session.header.isSeeded).toBe(false)
+    expect(typeof provider.prepareContinuable).toBe('function')
+    const spec = await provider.prepareContinuable!({
+      cwd: process.cwd(),
+      sessionId: brandString<SessionId>('continuable-child'),
+      parent,
+      signal: new AbortController().signal,
+    })
+    expect(spec.seed).toBeUndefined()
     await run.dispose()
   })
 
@@ -309,7 +316,7 @@ describe('dsh-subagent-spawn-in-process', () => {
     const adapter = new MockAdapter(['hang'])
     await mountAgentLoopTestDependencies(ctx)
     await mountLocalActivations(ctx)
-    await ctx.plugin(AgentLoop, {})
+    await ctx.plugin(AgentLoop, { agents: [] })
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(spawn, { providerName: 'spawn' })
@@ -338,7 +345,7 @@ describe('dsh-subagent-spawn-in-process', () => {
   it('a start racing an already-unloading backend cannot begin child creation', async () => {
     const ctx = new Context()
     await mountAgentLoopTestDependencies(ctx)
-    await ctx.plugin(AgentLoop, {})
+    await ctx.plugin(AgentLoop, { agents: [] })
     await mountWorkingDirectoryFixture(ctx)
     await ctx.plugin(SubagentRuntime)
     const fiber = await ctx.plugin(spawn, { providerName: 'spawn' })

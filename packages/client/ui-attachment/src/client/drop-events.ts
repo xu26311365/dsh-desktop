@@ -21,8 +21,7 @@ function droppedDirectories(dataTransfer: DataTransfer, files: readonly File[]):
 }
 
 /**
- * Install one attachment view's file-drop listeners. Modal dialogs keep file drops
- * with local handlers; unclaimed drops cannot attach behind them or open in the browser.
+ * Install one attachment view's file-drop listeners.
  * @param canAcceptDrop - whether this view accepts the dropped files.
  * @param onAddFiles - attachment intake callback.
  * @param dragDepth - the view's retained nested-drag counter.
@@ -48,29 +47,21 @@ export function installDocumentDropEvents(
     dragDepth.current = 0
     setDragActive(false)
   }
-  const guardModal = (event: globalThis.DragEvent, dataTransfer: DataTransfer): boolean => {
-    if (document.querySelector('[role="dialog"][aria-modal="true"]') === null) return false
-    reset()
-    if (event.type === 'dragover' && !event.defaultPrevented) dataTransfer.dropEffect = 'none'
-    event.preventDefault()
-    return true
-  }
   const onDragEnter = (event: globalThis.DragEvent): void => {
     const dataTransfer = fileTransfer(event)
-    if (dataTransfer === null || guardModal(event, dataTransfer)) return
+    if (dataTransfer === null) return
     event.preventDefault()
     dragDepth.current += 1
     if (!dataTransfer.types.includes(FILE_DRAG_TOKEN_TYPE)) setDragActive(true)
   }
   const onDragOver = (event: globalThis.DragEvent): void => {
     const dataTransfer = fileTransfer(event)
-    if (dataTransfer === null || guardModal(event, dataTransfer)) return
+    if (dataTransfer === null) return
     event.preventDefault()
     dataTransfer.dropEffect = canAcceptDrop ? 'copy' : 'none'
   }
   const onDragLeave = (event: globalThis.DragEvent): void => {
-    const dataTransfer = fileTransfer(event)
-    if (dataTransfer === null || guardModal(event, dataTransfer)) return
+    if (fileTransfer(event) === null) return
     dragDepth.current = Math.max(0, dragDepth.current - 1)
     if (dragDepth.current === 0) setDragActive(false)
     const leftViewport = event.clientX <= 0 || event.clientY <= 0
@@ -79,7 +70,7 @@ export function installDocumentDropEvents(
   }
   const onDrop = (event: globalThis.DragEvent): void => {
     const dataTransfer = fileTransfer(event)
-    if (dataTransfer === null || guardModal(event, dataTransfer)) return
+    if (dataTransfer === null) return
     event.preventDefault()
     reset()
     if (canAcceptDrop) {

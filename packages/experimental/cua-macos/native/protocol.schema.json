@@ -18,9 +18,6 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -44,9 +41,6 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -86,9 +80,6 @@
             "maxAppMatches"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -120,9 +111,6 @@
             "selector"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -154,9 +142,6 @@
             "appHandle"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -188,9 +173,6 @@
             "appHandle"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -226,9 +208,6 @@
             "appHandle"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -260,9 +239,6 @@
             "appHandle"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -322,9 +298,6 @@
             "maxDepth"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -371,9 +344,6 @@
             "elementId"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -405,9 +375,6 @@
             "action"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -462,9 +429,6 @@
             "action"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -545,9 +509,6 @@
             "elementId"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -605,9 +566,6 @@
             "direction"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -698,9 +656,6 @@
               "additionalProperties": false
             }
           ]
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -875,9 +830,6 @@
               "additionalProperties": false
             }
           ]
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -928,9 +880,6 @@
             "value"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1030,9 +979,6 @@
             "text"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1072,9 +1018,6 @@
             "text"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1145,9 +1088,6 @@
             "maxDepth"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1198,9 +1138,6 @@
             "key"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1253,9 +1190,6 @@
             "direction"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1318,9 +1252,6 @@
             "deltaLinesY"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1421,9 +1352,6 @@
             "steps"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1460,9 +1388,6 @@
             "windowId"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1486,9 +1411,6 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1523,9 +1445,6 @@
             "paths"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1591,9 +1510,6 @@
             "pollIntervalMs"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1633,9 +1549,6 @@
             "settingsMessage"
           ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1659,9 +1572,6 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1685,9 +1595,6 @@
           "type": "object",
           "properties": {},
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1710,15 +1617,25 @@
         "params": {
           "type": "object",
           "properties": {
-            "readKey": {
-              "type": "string",
-              "pattern": "^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+            "appHandle": {
+              "type": "string"
+            },
+            "observations": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "pattern": "^[0-9]{1,20}$"
+              }
             }
           },
+          "required": [
+            "appHandle",
+            "observations"
+          ],
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [
@@ -1736,28 +1653,12 @@
         },
         "method": {
           "type": "string",
-          "const": "startCompanion"
+          "const": "clearWindowActivity"
         },
         "params": {
           "type": "object",
-          "properties": {
-            "kind": {
-              "type": "string",
-              "const": "app-cast"
-            },
-            "socket": {
-              "type": "string",
-              "minLength": 1
-            }
-          },
-          "required": [
-            "kind",
-            "socket"
-          ],
+          "properties": {},
           "additionalProperties": false
-        },
-        "prepare": {
-          "type": "boolean"
         }
       },
       "required": [

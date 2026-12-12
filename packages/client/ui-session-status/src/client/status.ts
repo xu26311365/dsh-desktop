@@ -161,7 +161,7 @@ export class UiSessionStatus extends Service implements HostObservable<SessionSt
     this.releaseViewed()
     this.viewedBinding = binding
     this.viewedOpenState = binding?.session.getSnapshot().openState
-    // Only the open state affects the table.
+    // Session snapshots change with every streamed event; only the open state affects the table.
     this.releaseViewed = binding?.session.subscribe(() => {
       const openState = binding.session.getSnapshot().openState
       if (openState === this.viewedOpenState) return

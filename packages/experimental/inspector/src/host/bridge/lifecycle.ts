@@ -94,21 +94,13 @@ export class InspectorWorkerLifecycle {
   }
 
   /**
-   * Send one control message; a Worker that has exited discards it.
-   * @param control - Message the Worker validates on receipt.
-   */
-  send(control: InspectorHostControl): void {
-    this.worker.postMessage(control)
-  }
-
-  /**
    * Request graceful shutdown and terminate after the deadline.
    * @param timeoutMs - Grace period before forced termination.
    */
   async stop(timeoutMs: number): Promise<void> {
     this.expectExit()
     if (this.exitCodeValue !== undefined) return
-    this.send({ type: 'shutdown' })
+    this.worker.postMessage({ type: 'shutdown' } satisfies InspectorHostControl)
     let timer: NodeJS.Timeout | undefined
     const timeout = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => { resolve('timeout') }, timeoutMs)

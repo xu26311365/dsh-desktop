@@ -15,25 +15,7 @@
       "path": "../../../vendor/cosmokit"
     },
     {
-      "path": "../../../vendor/schemastery"
-    },
-    {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../sandbox/sandbox"
-    },
-    {
-      "path": "../../sandbox/sandbox-policy"
-    },
-    {
-      "path": "../../session/working-directory"
-    },
-    {
-      "path": "../../shell/shell"
-    },
-    {
-      "path": "../../subprocess/subprocess"
     }
   ]
 }

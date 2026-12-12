@@ -62,7 +62,7 @@ describe('projection registration compatibility', () => {
       },
     })
     expect(settled).toHaveBeenCalledOnce()
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     await owner.dispose()
     expect(warning).not.toHaveBeenCalled()
   })
@@ -85,14 +85,6 @@ describe('projection registration compatibility', () => {
     release.resolve(undefined)
     await owner
     expect(warning).not.toHaveBeenCalled()
-  })
-
-  it('serves the deprecated snapshot(session, keys) as getProjections(session, keys)', async () => {
-    const { ctx, session } = await setup()
-    await ctx.sessionProjections.register(definition)
-    session.append('turn/start', { turn: 1 })
-    // oxlint-disable-next-line typescript/no-deprecated -- This case pins the deprecated name's delegation.
-    expect(ctx.sessionProjections.snapshot(session, ['test/legacy'])).toEqual(ctx.sessionProjections.getProjections(session, ['test/legacy']))
   })
 
   it('loads an unawaited legacy registration and warns once per key for keyed reads', async () => {
@@ -120,18 +112,17 @@ describe('projection registration compatibility', () => {
     expect(warning).toHaveBeenCalledTimes(2)
   })
 
-  it('folds only the read key on a legacy keyed read, touching no other unit and producing no wire view', async () => {
+  it('materializes every registered unit on a legacy keyed read without producing unrelated wire views', async () => {
     const { ctx, session } = await setup()
     session.append('turn/start', { turn: 1 })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     const unrelatedView = vi.fn((state: number) => state)
-    const unrelatedApply = vi.fn((state: number) => state + 1)
     const hostInit = vi.fn(() => 0)
     await ctx.sessionProjections.register(definition)
     await ctx.sessionProjections.register({
       ...definition,
       key: 'test/legacy-unread-wire',
-      apply: unrelatedApply,
+      apply: (state: number) => state + 1,
       wire: { viewSchema: z.number(), view: unrelatedView },
     })
     await ctx.sessionProjections.register({
@@ -142,14 +133,18 @@ describe('projection registration compatibility', () => {
       apply: (state: number) => state + 1,
     })
     expect(ctx.sessionProjections.stateOf(session, 'test/missing-legacy')).toBeUndefined()
+    // oxlint-disable-next-line typescript/no-deprecated -- Only the deprecated cached face observes cells without computing them.
+    expect(ctx.sessionProjections.cachedSnapshot(session)).toBeUndefined()
     expect(hostInit).not.toHaveBeenCalled()
-    expect(unrelatedApply).not.toHaveBeenCalled()
 
     expect(ctx.sessionProjections.stateOf(session, 'test/legacy')).toBe(2)
     expect(unrelatedView).not.toHaveBeenCalled()
-    // The other units stay unfolded until something reads them; no wire view was computed.
-    expect(hostInit).not.toHaveBeenCalled()
-    expect(unrelatedApply).not.toHaveBeenCalled()
+    // oxlint-disable-next-line typescript/no-deprecated -- Only the deprecated cached face observes cells without computing them.
+    expect(ctx.sessionProjections.cachedSnapshot(session)).toEqual({
+      asOfSeq: 1,
+      values: { 'test/legacy': 2, 'test/legacy-unread-wire': 2 },
+    })
+    expect(hostInit).toHaveBeenCalledOnce()
   })
 
   it('keeps callable early disposal idempotent without invalidating an awaited reader', async () => {
@@ -161,7 +156,7 @@ describe('projection registration compatibility', () => {
     await handle.dispose()
     session.append('turn/start', { turn: 1 })
     expect(handle.stateOf(session)).toBe(1)
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(warning).not.toHaveBeenCalled()
   })
 
@@ -171,7 +166,7 @@ describe('projection registration compatibility', () => {
     await registration()
     const handle = await registration
     expect(handle.stateOf(session)).toBe(0)
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(warning).not.toHaveBeenCalled()
   })
 
@@ -185,9 +180,9 @@ describe('projection registration compatibility', () => {
         inner.effect(function* () { yield legacyRegistration(inner.sessionProjections.register(definition)) })
       },
     })
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({ 'test/legacy': 0 })
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/legacy': 0 })
     await owner.dispose()
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(warning).not.toHaveBeenCalled()
   })
 
@@ -204,7 +199,7 @@ describe('projection registration compatibility', () => {
     })
     await expect(owner.await()).rejects.toThrow('Invalid effect')
     expect(owner.state).toBe(FiberState.FAILED)
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(errorLog).toHaveBeenCalledOnce()
     expect(warning).not.toHaveBeenCalled()
   })
@@ -223,9 +218,9 @@ describe('projection registration compatibility', () => {
     })
     expect(owner.state).toBe(FiberState.ACTIVE)
     await expect(disposeEffect()).rejects.toThrow('Invalid effect')
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({ 'test/legacy': 0 })
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/legacy': 0 })
     await owner.dispose()
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
   })
 
   it('transfers the original disposer into a composed effect and retains it until earlier cleanup settles', async () => {
@@ -248,10 +243,10 @@ describe('projection registration compatibility', () => {
     const disposed = owner.dispose()
     await closing.promise
     session.append('turn/start', { turn: 1 })
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({ 'test/legacy': 1 })
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/legacy': 1 })
     release.resolve(undefined)
     await disposed
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
   })
 
   it('preserves explicit rejection handling and returns a harmless legacy disposer for failed acquisition', async () => {
@@ -262,7 +257,7 @@ describe('projection registration compatibility', () => {
     await expect(registration.catch((error: unknown) => error)).resolves.toBeInstanceOf(Error)
     await registration()
     await setImmediate()
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(errorLog).not.toHaveBeenCalled()
     expect(warning).not.toHaveBeenCalled()
   })
@@ -285,7 +280,7 @@ describe('projection registration compatibility', () => {
     expect(errorLog).toHaveBeenCalledOnce()
     expect(owner.state).toBe(FiberState.ACTIVE)
     expect(ctx.get('legacy-failed-provider')).toBeDefined()
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({ 'test/legacy': 0 })
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/legacy': 0 })
   })
 
   it('lets a modern plugin handle rejected registration and finish activation', async () => {
@@ -299,7 +294,7 @@ describe('projection registration compatibility', () => {
       },
     })
     expect(owner.state).toBe(FiberState.ACTIVE)
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({ 'test/legacy': 0 })
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({ 'test/legacy': 0 })
     expect(warning).not.toHaveBeenCalled()
   })
 
@@ -313,7 +308,6 @@ describe('projection registration compatibility', () => {
     onTestFinished(async () => { await second.fiber.dispose() })
     const secondWarning = vi.spyOn(second.logger, 'warn').mockImplementation(() => {})
     onTestFinished(() => { secondWarning.mockRestore() })
-    await second.plugin(MemorySessionDataService)
     await second.plugin(SessionProjectionRegistry)
     expect(second.sessionProjections.stateOf(session, 'test/legacy')).toBeUndefined()
     expect(secondWarning).toHaveBeenCalledOnce()
@@ -334,7 +328,7 @@ describe('projection registration compatibility', () => {
     await owner.await()
     await setImmediate()
     expect(owner.state).toBe(FiberState.DISPOSED)
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(errorLog).not.toHaveBeenCalled()
     expect(warning).not.toHaveBeenCalled()
   })
@@ -346,7 +340,7 @@ describe('projection registration compatibility', () => {
     const rejection = expect(Promise.resolve(registration)).rejects.toThrow('inactive context')
     await owner.dispose()
     await rejection
-    expect(ctx.sessionProjections.getProjections(session).values).toEqual({})
+    expect(ctx.sessionProjections.snapshot(session).values).toEqual({})
     expect(warning).not.toHaveBeenCalled()
   })
 

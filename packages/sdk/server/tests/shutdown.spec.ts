@@ -15,13 +15,13 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 async function setup() {
   const ctx = new Context()
   await mountAgentLoopTestDependencies(ctx)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, { agents: [] })
   await mountWorkingDirectoryFixture(ctx)
   await ctx.plugin(SubagentRuntime)
   ctx.llm.registerAdapter(['mock'], new MockAdapter(Array.from({ length: 6 }, () => textResponse('answer'))))
   ctx.subagents.registerProvider({
     name: 'local-test', capabilities: NO_START_CAPABILITIES, inheritsParentContext: false,
-    continuable: true,
+    prepareContinuable: () => Promise.resolve({}),
   })
   const server = new HarnessSdkJsonRpcServer(ctx, {
     request: () => Promise.reject(new Error('the server must not request the client')),

@@ -34,7 +34,6 @@ function observation(
     cursor: -1,
     projections: {
       asOfSeq: -1,
-      meta: {},
       values: {
         ...options.agentPreset === undefined ? {} : { agentPreset: options.agentPreset },
         ...options.workingDirectory === undefined ? {} : { workingDirectory: options.workingDirectory },

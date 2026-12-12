@@ -88,7 +88,7 @@ async function measure(root: string, scenario: string): Promise<ContinuationRepo
   try {
     await mountAgentLoopTestDependencies(ctx)
     await ctx.plugin(JsonlSessionPersistence, { root, compression: 'zstd' })
-    await ctx.plugin(AgentLoop, {})
+    await ctx.plugin(AgentLoop, { agents: [] })
     ctx.effect(() => ctx.llm.registerAdapter(['bench'], adapter))
     ctx.effect(() => ctx.tools.register(defineContentToolFixture({
       name: 'bench_tool', description: 'Read a bounded synthetic module.',

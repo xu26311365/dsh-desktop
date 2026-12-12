@@ -9,9 +9,6 @@
   ],
   "references": [
     {
-      "path": "../../util/crypto"
-    },
-    {
       "path": "../../util/text-search"
     },
     {
@@ -52,6 +49,9 @@
     },
     {
       "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../session/session-projection-cache"
     },
     {
       "path": "../../session/session-title"

@@ -1,9 +1,2 @@
-- list:
-  - listitem:
-    - button "completed · continuable event-sourcing researcher {{age}}":
-      - img "completed · continuable"
-      - text: event-sourcing researcher {{age}}
-  - listitem:
-    - button "not running · one-shot event-sourcing reviewer":
-      - img "not running · one-shot"
-      - text: event-sourcing reviewer
+- heading "Subagents" [level=2]
+- text: 1 completed · 1 not running

@@ -6,25 +6,22 @@
 import { useCallback, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Button, HoverCard, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronsUpDownOutlineRegular, IconEditOutlineRegular,
-  IconFlatListOutlineRegular, IconFolderCloseRegular,
+  Button, HoverCard, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconFlatListOutlineRegular, IconFolderCloseRegular,
   IconLayersOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular, IconUserOutlineRegular, IconUsersOutlineRegular,
   Input, MarqueeText, Menu, Tooltip, useHoverMarquee, type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { TextSearchIndex } from '@deepseek-ai/dsh-util-text-search'
-import type { ChangeRequestState, ForgeViewerFilter, ForgeViewerOrder } from '@deepseek-ai/dsh-experimental-forge/types'
+import type { ChecksRollup, ForgeViewerFilter } from '@deepseek-ai/dsh-experimental-forge/types'
 import type { ForgeReviewFrame } from '../../types.ts'
 import { formatAgo, formatShortAgo } from '../format.ts'
 import { ChangeRequestGlyph } from '../glyphs.tsx'
 import type { ForgePanelKey, NS } from '../locales.ts'
 import { RefreshGlyph } from '../RefreshGlyph.tsx'
 import { CopyCommandButton } from '../CopyCommandButton.tsx'
-import { toolMissingText } from '../forge-tools.ts'
 import {
-  mergeAuthors, mergeRepositories, pastedUrl, REVIEW_ORDERS, REVIEW_STATES, reviewAuthors, reviewFailures, reviewHint, reviewRepositories,
-  reviewSearchKeys, reviewSections, sameScope, scopeRepository, summaryChecks, summaryTime, summaryTone,
-  type ReviewHostFailure, type ReviewItem, type ReviewRepository, type ReviewScope, type ReviewSection,
+  mergeRepositories, pastedUrl, reviewFailures, reviewHint, reviewRepositories, reviewSearchKeys, reviewSections, sameScope,
+  scopeRepository, summaryTone, type ReviewHostFailure, type ReviewItem, type ReviewRepository, type ReviewScope, type ReviewSection,
 } from './review-lists.ts'
 import type { ReviewView } from './review-store.ts'
 import loading from '../ChangesLoading.module.css'
@@ -36,16 +33,6 @@ const SECTION: Record<ForgeViewerFilter, ForgePanelKey> = {
   'review-requested': 'reviewPage.section.reviewRequested',
   'authored': 'reviewPage.section.authored',
   'involved': 'reviewPage.section.involved',
-}
-
-/** Dictionary key of each state's name. */
-const STATE: Record<ChangeRequestState, ForgePanelKey> = {
-  open: 'change.state.open', merged: 'change.state.merged', closed: 'change.state.closed',
-}
-
-/** Dictionary key of each order's name. */
-const ORDER: Record<ForgeViewerOrder, ForgePanelKey> = {
-  updated: 'reviewPage.order.updated', newest: 'reviewPage.order.newest', oldest: 'reviewPage.order.oldest',
 }
 
 /** Props of the list column. */
@@ -62,20 +49,6 @@ export interface ReviewListProps {
   readonly scope: ReviewScope | null
   /** Whether the review-requested list leaves out requests made only of the user's teams. */
   readonly directOnly: boolean
-  /** The states the lists show, at least one. */
-  readonly states: readonly ChangeRequestState[]
-  /** The order of each list. */
-  readonly order: ForgeViewerOrder
-  /** Login of the one author whose change requests the lists show, or null for every author. */
-  readonly author: string | null
-  /** Authors the lists named while they showed every author, offered whichever author the lists show now. */
-  readonly authors: readonly string[]
-  /** Show or stop showing the change requests in one state. */
-  readonly onToggleState: (state: ChangeRequestState) => void
-  /** Choose the order of each list. */
-  readonly onOrder: (order: ForgeViewerOrder) => void
-  /** Show one author's change requests, or every author's for null. */
-  readonly onAuthor: (author: string | null) => void
   /** Folded sections. */
   readonly folded: Partial<Record<ForgeViewerFilter, boolean>>
   /** Whether a refresh the reader asked for is in flight. */
@@ -126,21 +99,13 @@ function chosenLabel(text: string, chosen: boolean, nested = false): ReactNode {
   )
 }
 
-/** The lists show what they first show: the open change requests of every author. */
-function showsDefault(states: readonly ChangeRequestState[], author: string | null): boolean {
-  return author === null && states.length === 1 && states[0] === 'open'
-}
-
 /**
- * The view menu, laid out like the Session list's: the list view, the order, the states, the host or repository and
- * the author the lists are narrowed to, and whether team requests show. A state is shown or left out at a click that
- * keeps the menu open, since several can show at once. Once the lists name repositories on more than one host, each
- * host is a choice with its repositories below it.
+ * The view menu, laid out like the Session list's: the list view, the host or repository the lists are narrowed to, and
+ * whether team requests show. Once the lists name repositories on more than one host, each host is a choice with its
+ * repositories below it.
  */
-function FilterMenu(props: Pick<ReviewListProps, 'frame' | 'scope' | 'repositories' | 'directOnly' | 'view' | 'states' | 'order' | 'author'
-  | 'authors' | 'onScope' | 'onToggleDirect' | 'onView' | 'onToggleState' | 'onOrder' | 'onAuthor' | 't'>): ReactNode {
-  const { frame, scope, repositories, directOnly, view, states, order, author, authors, onScope, onToggleDirect, onView, t } = props
-  const { onToggleState, onOrder, onAuthor } = props
+function FilterMenu({ frame, scope, repositories, directOnly, view, onScope, onToggleDirect, onView, t }: Pick<ReviewListProps,
+  'frame' | 'scope' | 'repositories' | 'directOnly' | 'view' | 'onScope' | 'onToggleDirect' | 'onView' | 't'>): ReactNode {
   const [open, setOpen] = useState(false)
   const repository = scopeRepository(scope)
   // Lists read in one repository name only that one, so the menu offers the repositories remembered from the lists of
@@ -154,30 +119,10 @@ function FilterMenu(props: Pick<ReviewListProps, 'frame' | 'scope' | 'repositori
   const choice = (value: ReviewScope, text: string, nested: boolean): MenuEntry =>
     ({ id: `scope:${choices.push(value) - 1}`, label: chosenLabel(text, sameScope(value, scope), nested) })
   const all = t('reviewPage.filter.allRepositories')
-  // The authors remembered from the lists of every author, with those the shown lists name and the chosen one.
-  const writers = mergeAuthors(authors, reviewAuthors(frame), author === null ? [] : [author])
-  const everyone = t('reviewPage.filter.allAuthors')
-  const valued = (text: string, value: string): ReactNode => (
-    <span className={css.menuRow}>
-      <span>{text}</span>
-      <span className={css.menuValue}>{value}</span>
-    </span>
-  )
   const items: MenuEntry[] = [
     { type: 'label', id: 'view', text: t('reviewPage.filter.view') },
     { id: 'view:detailed', label: t('reviewPage.filter.detailed'), icon: <IconLayersOutlineRegular /> },
     { id: 'view:compact', label: t('reviewPage.filter.compact'), icon: <IconFlatListOutlineRegular /> },
-    { type: 'separator', id: 'order-separator' },
-    { type: 'label', id: 'order-label', text: t('reviewPage.filter.order') },
-    {
-      id: 'order',
-      icon: <IconChevronsUpDownOutlineRegular />,
-      label: valued(t('reviewPage.filter.sort'), t(ORDER[order])),
-      submenu: REVIEW_ORDERS.map(name => ({ id: `order:${name}`, label: chosenLabel(t(ORDER[name]), name === order) })),
-    },
-    { type: 'separator', id: 'state-separator' },
-    { type: 'label', id: 'state-label', text: t('reviewPage.filter.state') },
-    ...REVIEW_STATES.map((name): MenuEntry => ({ id: `state:${name}`, label: t(STATE[name]), icon: <ChangeRequestGlyph tone={name} tinted={false} size={16} /> })),
     { type: 'separator', id: 'repository-separator' },
     { type: 'label', id: 'repository-label', text: t('reviewPage.filter.repository') },
     {
@@ -199,45 +144,23 @@ function FilterMenu(props: Pick<ReviewListProps, 'frame' | 'scope' | 'repositori
         ...reading ? [{ type: 'label' as const, id: 'repo-reading', text: t('reviewPage.loading') }] : [],
       ],
     },
-    { type: 'separator', id: 'author-separator' },
-    { type: 'label', id: 'author-label', text: t('reviewPage.filter.author') },
-    {
-      id: 'author',
-      icon: <IconEditOutlineRegular />,
-      label: valued(t('reviewPage.filter.author'), author ?? everyone),
-      submenu: [
-        { id: 'author:', label: chosenLabel(everyone, author === null) },
-        { type: 'separator', id: 'author-list-separator' },
-        ...writers.map((name, at) => ({ id: `author:${at}`, label: chosenLabel(name, name === author) })),
-      ],
-    },
     { type: 'separator', id: 'requests-separator' },
     { type: 'label', id: 'requests', text: t('reviewPage.filter.requests') },
     { id: 'requests:all', label: t('reviewPage.filter.teamRequests'), icon: <IconUsersOutlineRegular /> },
     { id: 'requests:direct', label: t('reviewPage.filter.directOnly'), icon: <IconUserOutlineRegular /> },
   ]
-  const active = scope !== null || directOnly || !showsDefault(states, author)
+  const active = scope !== null || directOnly
   const close = useCallback((): void => { setOpen(false) }, [])
   const select = useCallback((id: string): void => {
-    const [kind = '', value = ''] = id.split(':')
-    // Several states can show at once, so choosing one keeps the menu open for the next.
-    const state = REVIEW_STATES.find(name => id === `state:${name}`)
-    if (state !== undefined) {
-      onToggleState(state)
-      return
-    }
     setOpen(false)
-    const chosen = REVIEW_ORDERS.find(name => id === `order:${name}`)
-    if (chosen !== undefined) onOrder(chosen)
-    else if (kind === 'view') onView(value === 'compact' ? 'compact' : 'detailed')
-    else if (kind === 'author') onAuthor(writers[Number(value || NaN)] ?? null)
-    else if (kind === 'requests') {
-      if ((value === 'direct') !== directOnly) onToggleDirect()
+    if (id === 'view:detailed' || id === 'view:compact') onView(id === 'view:compact' ? 'compact' : 'detailed')
+    else if (id === 'requests:all' || id === 'requests:direct') {
+      if ((id === 'requests:direct') !== directOnly) onToggleDirect()
     } else {
       // Menu never selects a submenu parent, so every remaining row is a `scope:` row.
-      onScope(choices[Number(value || NaN)] ?? null)
+      onScope(choices[Number(id.slice('scope:'.length) || NaN)] ?? null)
     }
-  }, [choices, directOnly, onAuthor, onOrder, onScope, onToggleDirect, onToggleState, onView, writers])
+  }, [choices, directOnly, onScope, onToggleDirect, onView])
   return (
     <Menu
       open={open}
@@ -255,7 +178,7 @@ function FilterMenu(props: Pick<ReviewListProps, 'frame' | 'scope' | 'repositori
         </Tooltip>
       )}
       items={items}
-      selectedIds={[`view:${view}`, ...states.map(name => `state:${name}`), directOnly ? 'requests:direct' : 'requests:all']}
+      selectedIds={[`view:${view}`, directOnly ? 'requests:direct' : 'requests:all']}
       onSelect={select}
     />
   )
@@ -271,8 +194,6 @@ interface ItemProps {
   readonly qualified: boolean
   /** Whether the item's hover card names its host, because the lists span more than one. */
   readonly hosted: boolean
-  /** The order of the lists, which names the time the item shows. */
-  readonly order: ForgeViewerOrder
   readonly now: number
   readonly onSelect: (url: string) => void
   readonly t: Translate
@@ -282,12 +203,11 @@ interface ItemProps {
  * What the hover card of a compact item shows: the full title, the host where the lists span several, and every fact the
  * detailed item names.
  */
-function CompactDetails(props: Pick<ItemProps, 'item' | 'filter' | 'qualified' | 'hosted' | 'order' | 'now' | 't'>): ReactNode {
-  const { item, filter, qualified, hosted, order, now, t } = props
+function CompactDetails({ item, filter, qualified, hosted, now, t }: Pick<ItemProps, 'item' | 'filter' | 'qualified' | 'hosted' | 'now' | 't'>): ReactNode {
   const { summary } = item
   const { repository, number } = summary.ref
   const hint = reviewHint(summary, filter)
-  const ago = formatAgo(summaryTime(summary, order), now, t)
+  const ago = formatAgo(summary.updatedAt, now, t)
   return (
     <span className={css.compactCard}>
       <span className={css.compactCardTitle}>{summary.title}</span>
@@ -302,13 +222,13 @@ function CompactDetails(props: Pick<ItemProps, 'item' | 'filter' | 'qualified' |
   )
 }
 
-/** One listed change request on one line: its glyph, its title, which marquees while hovered, and the time its list is ordered by. */
-function CompactItem({ item, filter, selected, qualified, hosted, order, now, onSelect, t }: ItemProps): ReactNode {
+/** One listed change request on one line: its glyph, its title, which marquees while hovered, and its update time. */
+function CompactItem({ item, filter, selected, qualified, hosted, now, onSelect, t }: ItemProps): ReactNode {
   const { summary } = item
   const title = useRef<HTMLSpanElement>(null)
   const marquee = useHoverMarquee(title)
-  const checks = summaryChecks(summary)
-  const time = formatShortAgo(summaryTime(summary, order), now, t)
+  const checks: Exclude<ChecksRollup, 'none'> | undefined = summary.checksRollup === 'none' ? undefined : summary.checksRollup
+  const time = formatShortAgo(summary.updatedAt, now, t)
   return (
     <li>
       <HoverCard
@@ -317,7 +237,7 @@ function CompactItem({ item, filter, selected, qualified, hosted, order, now, on
         copyText={summary.title}
         copyLabel={t('reviewPage.copyTitle')}
         copiedLabel={t('toast.copied')}
-        content={<CompactDetails item={item} filter={filter} qualified={qualified} hosted={hosted} order={order} now={now} t={t} />}
+        content={<CompactDetails item={item} filter={filter} qualified={qualified} hosted={hosted} now={now} t={t} />}
         anchor={(
           <button type="button" className={css.compactItem} aria-current={selected ? 'true' : undefined} data-forge-review-item={summary.url}
             onPointerEnter={marquee.onPointerEnter} onPointerLeave={marquee.onPointerLeave} onClick={() => { onSelect(summary.url) }}>
@@ -333,15 +253,15 @@ function CompactItem({ item, filter, selected, qualified, hosted, order, now, on
 
 /**
  * One listed change request: its title on at most two lines, then its small text on at most two. The small text names
- * the repository where the lists span several, the number, and the author, with the time its list is ordered by at the
- * end of that line; the hint follows the author where both fit, and takes the second line where they do not.
+ * the repository where the lists span several, the number, and the author, with the update time at the end of that
+ * line; the hint follows the author where both fit, and takes the second line where they do not.
  */
-function Item({ item, filter, selected, qualified, order, now, onSelect, t }: ItemProps): ReactNode {
+function Item({ item, filter, selected, qualified, now, onSelect, t }: ItemProps): ReactNode {
   const { summary } = item
   const { repository, number } = summary.ref
   const hint = reviewHint(summary, filter)
-  const time = formatShortAgo(summaryTime(summary, order), now, t)
-  const checks = summaryChecks(summary)
+  const time = formatShortAgo(summary.updatedAt, now, t)
+  const checks: Exclude<ChecksRollup, 'none'> | undefined = summary.checksRollup === 'none' ? undefined : summary.checksRollup
   return (
     <li>
       <button type="button" className={css.item} aria-current={selected ? 'true' : undefined} data-forge-review-item={summary.url}
@@ -368,19 +288,9 @@ function Item({ item, filter, selected, qualified, order, now, onSelect, t }: It
   )
 }
 
-/** What a notice says of a host whose lists could not be read. */
-function failureText({ forge, host, failure }: ReviewHostFailure, t: Translate): string {
-  if (failure.code === 'unauthenticated') return t('reviewPage.signIn', { host })
-  const failed = (message: string): string => t('reviewPage.listFailed', { host, message })
-  if (failure.code === 'tool-missing') return toolMissingText(t, forge, failed(failure.message))
-  if (failure.code === 'rate-limited') return failed(t('change.failure.rateLimited'))
-  return failed(failure.message)
-}
-
 /**
- * One notice per host whose lists could not be read: what failed, or the tool to install when the provider's
- * command-line tool was not found, the sign-in command for a host that needs sign-in when its provider names one, and
- * the way to the providers' settings while that page can be opened.
+ * One notice per host whose lists could not be read: what failed, the sign-in command for a host that needs sign-in
+ * when its provider names one, and the way to the providers' settings while that page can be opened.
  */
 function HostFailures({ failures, copyText, onOpenSettings, t }: {
   readonly failures: readonly ReviewHostFailure[]
@@ -391,12 +301,14 @@ function HostFailures({ failures, copyText, onOpenSettings, t }: {
   if (failures.length === 0) return null
   return (
     <div className={css.notices}>
-      {failures.map((entry) => {
-        const { forge, host, failure, signIn } = entry
+      {failures.map(({ forge, host, failure, signIn }) => {
         const command = failure.code === 'unauthenticated' ? signIn : null
         return (
           <div key={`${forge} ${host}`} className={css.notice} role="status" data-forge-review-failure={host}>
-            <span>{failureText(entry, t)}</span>
+            <span>
+              {failure.code === 'unauthenticated' ? t('reviewPage.signIn', { host })
+                : t('reviewPage.listFailed', { host, message: failure.code === 'rate-limited' ? t('change.failure.rateLimited') : failure.message })}
+            </span>
             {command !== null && <span className={css.noticeCommand}><code>{command}</code></span>}
             {(command !== null || onOpenSettings !== undefined) && (
               <span className={css.noticeActions}>
@@ -463,23 +375,18 @@ function SkeletonItems({ view, count }: { readonly view: ReviewView; readonly co
 export function ReviewList(props: ReviewListProps): ReactNode {
   const { frame, stopped, selected, query, folded, refreshing, now, view, scope } = props
   const { onSelect, onSearch, onFold, onRefresh, onRetry, copyText, onOpenSettings, t } = props
-  const { directOnly, order } = props
+  const { directOnly } = props
   const host = scope?.host ?? null
   // Each section with its search index, rebuilt when the lists change; a blank search returns a list as built.
-  const sections = useMemo(() => reviewSections(frame, directOnly, host, order).map(section =>
-    ({ section, index: new TextSearchIndex(section.items ?? [], reviewSearchKeys) })), [frame, directOnly, host, order])
+  const sections = useMemo(() => reviewSections(frame, directOnly, host).map(section =>
+    ({ section, index: new TextSearchIndex(section.items ?? [], reviewSearchKeys) })), [frame, directOnly, host])
   const failures = useMemo(() => reviewFailures(frame, host), [frame, host])
   const pasted = pastedUrl(query)
   const changeSearch = useCallback((event: ChangeEvent<HTMLInputElement>): void => { onSearch(event.target.value) }, [onSearch])
-  // A link that opened its change request leaves the search box: the lists hold no links, so it would empty them all.
-  const openUrl = useCallback((url: string): void => {
-    onSelect(url)
-    onSearch('')
-  }, [onSearch, onSelect])
   const pressSearchKey = useCallback((event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'Enter' && pasted !== undefined) openUrl(pasted)
+    if (event.key === 'Enter' && pasted !== undefined) onSelect(pasted)
     if (event.key === 'Escape' && query !== '') onSearch('')
-  }, [onSearch, openUrl, pasted, query])
+  }, [onSearch, onSelect, pasted, query])
   const named = reviewRepositories(frame).filter(item => host === null || item.host === host)
   const qualified = named.length > 1
   const hosted = new Set(named.map(item => item.host)).size > 1
@@ -517,21 +424,6 @@ export function ReviewList(props: ReviewListProps): ReactNode {
           const open = folded[section.filter] !== true
           const shown = index.search(query)
           const awaited = awaits(section)
-          // The items of an open section, or the text of one that a host listed nothing in or the search left nothing of.
-          let rows: ReactNode = null
-          if (open && shown.length > 0) {
-            const Row = view === 'compact' ? CompactItem : Item
-            rows = (
-              <ul className={css.items} data-view={view}>
-                {shown.map(item => (
-                  <Row key={item.summary.url} item={item} filter={section.filter} selected={item.summary.url === selected}
-                    qualified={qualified} hosted={hosted} order={order} now={now} onSelect={onSelect} t={t} />
-                ))}
-              </ul>
-            )
-          } else if (open && section.items !== null && !awaited) {
-            rows = <p className={css.sectionEmpty}>{t(query.trim() === '' ? 'reviewPage.empty.section' : 'reviewPage.empty.search')}</p>
-          }
           return (
             <section key={section.filter} className={css.section} data-forge-review-section={section.filter}>
               <button type="button" className={css.sectionHeader} aria-expanded={open} onClick={() => { onFold(section.filter) }}>
@@ -540,7 +432,18 @@ export function ReviewList(props: ReviewListProps): ReactNode {
                 {section.items !== null && !awaited && <span className={css.sectionCount}>{section.total.toLocaleString()}</span>}
               </button>
               {open && <>
-                {rows}
+                {shown.length > 0
+                  ? (
+                    <ul className={css.items} data-view={view}>
+                      {shown.map((item) => {
+                        const Row = view === 'compact' ? CompactItem : Item
+                        return <Row key={item.summary.url} item={item} filter={section.filter} selected={item.summary.url === selected}
+                          qualified={qualified} hosted={hosted} now={now} onSelect={onSelect} t={t} />
+                      })}
+                    </ul>
+                  )
+                  : section.items !== null && !awaited
+                    && <p className={css.sectionEmpty}>{t(query.trim() === '' ? 'reviewPage.empty.section' : 'reviewPage.empty.search')}</p>}
                 {awaited && <div aria-busy="true"><SkeletonItems view={view} count={shown.length > 0 ? 1 : 3} /></div>}
                 {section.truncated && query.trim() === '' && (
                   <p className={css.sectionMore}>{t('reviewPage.truncated', { count: section.total - shown.length })}</p>
@@ -571,7 +474,7 @@ export function ReviewList(props: ReviewListProps): ReactNode {
       </div>
       <div className={css.listBody}>
         {pasted !== undefined && (
-          <button type="button" className={css.openUrl} onClick={() => { openUrl(pasted) }}>{t('reviewPage.openUrl', { url: pasted })}</button>
+          <button type="button" className={css.openUrl} onClick={() => { onSelect(pasted) }}>{t('reviewPage.openUrl', { url: pasted })}</button>
         )}
         {body}
       </div>

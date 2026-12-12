@@ -43,9 +43,7 @@ function event(type: string, seq: SessionSeq, data: unknown = {}): SessionEvent 
 
 /** A detached Session carrying `events` verbatim, including sequences a live append would reject. */
 function eventSession(header: SessionHeader, events: readonly SessionEvent[]): Session {
-  const ctx = new Context()
-  new MemorySessionDataService(ctx)
-  return SessionClass.fromData(new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [...events] }, ctx.sessionData), { mode: 'restore' })
+  return SessionClass.fromData(new ArraySessionData({ header, inheritedEventCount: SessionLogOffset(0), events: [...events] }), { mode: 'restore' })
 }
 
 function cold(
@@ -426,7 +424,7 @@ describe('Session history and Web follow', () => {
       inheritedEventCount: SessionLogOffset(0),
       events: [],
       cursor: -1,
-      projections: { asOfSeq: -1, values: {}, meta: {} },
+      projections: { asOfSeq: -1, values: {} },
       retain: () => source,
       [Symbol.dispose]: disposeSource,
     }
@@ -458,7 +456,7 @@ describe('Session history and Web follow', () => {
       inheritedEventCount: SessionLogOffset(0),
       events: [],
       cursor: -1,
-      projections: { asOfSeq: -1, values: {}, meta: {} },
+      projections: { asOfSeq: -1, values: {} },
       retain: vi.fn(),
       [Symbol.dispose]: () => { disposed.push('promotion') },
     }
@@ -795,7 +793,7 @@ describe('Session history and Web follow', () => {
     const ordinary = await setup()
     const session = await createLiveSession(ordinary.ctx, { id: brandString<SessionId>('projected'), meta: { cwd: '/workspace' } })
     session.append('turn/start', { turn: 1 })
-    const ordinarySnapshot = vi.spyOn(ordinary.ctx.sessionProjections, 'getProjections')
+    const ordinarySnapshot = vi.spyOn(ordinary.ctx.sessionProjections, 'snapshot')
     const ordinaryPage = await ordinary.history.events({
       address: { kind: 'session', sessionId: session.id },
       throughSeq: 0,
@@ -813,7 +811,7 @@ describe('Session history and Web follow', () => {
     childSession.append('subagent/descriptor', snapshotSubagentDescriptor({
       mode: 'continuable', provider: 'test', label: 'child',
     }))
-    const childSnapshot = vi.spyOn(child.ctx.sessionProjections, 'getProjections')
+    const childSnapshot = vi.spyOn(child.ctx.sessionProjections, 'snapshot')
     const page = await child.history.events({
       address: {
         kind: 'subagent',

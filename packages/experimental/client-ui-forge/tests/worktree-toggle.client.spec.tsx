@@ -63,7 +63,6 @@ function option(state: ForgePanelState | null, translate = t) {
     <WorktreeToggle
       usePanel={bindSnapshotSelector(panel)}
       request={request}
-      prefixChoice={{ get: () => true, set: () => {} }}
       cancel={cancel}
       bases={bases}
       t={translate}

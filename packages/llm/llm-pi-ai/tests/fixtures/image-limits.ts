@@ -24,10 +24,7 @@ export function apply(ctx: Context): void {
       for (const [provider, model] of [['anthropic', 'claude-sonnet-4-6'], ['image-override', 'vision']] as const) {
         const target = ctx.llm.imageRequestTarget(provider, model, source)
         const encoded = await ctx.attachments.readImageRequest(source, target)
-        const prices = ctx.llm.imageRequestPricing(provider, model)?.priceImages([
-          { type: 'image', attachment: source }, { type: 'image', attachment: source, offloaded: true },
-        ])
-        results.push({ provider, model, target, visualTokens: prices?.map(price => price.visualTokens), encoded: {
+        results.push({ provider, model, target, encoded: {
           width: encoded.width, height: encoded.height, withinLimit: encoded.bytes <= target.maxImageBytes,
         } })
       }

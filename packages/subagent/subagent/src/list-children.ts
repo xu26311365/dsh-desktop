@@ -1,11 +1,10 @@
 /**
  * Direct-child and recursive descendant discovery from parent-owned catalogs.
- * Listing treats the stored catalog, including an empty one, as the parent's complete membership.
+ * Each catalog read releases its Session observation before the next branch.
  * @module @deepseek-ai/dsh-subagent
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { SubagentListEntry } from './control-types.ts'
 import { SubagentError } from './error.ts'
@@ -25,10 +24,10 @@ export type SubagentDescendantListEntry = SubagentListEntry & {
 }
 
 /**
- * Read the parent's live or cached catalog, observing the Session on a miss.
- * @param ctx - context carrying the Session store, projections, and optional persistence and query services.
+ * Read one parent's durable catalog through a live-preferred Session observation.
+ * @param ctx - context carrying the Session query service.
  * @param parentSessionId - parent whose direct children are requested.
- * @param signal - cancellation for stored reads.
+ * @param signal - cancellation forwarded to the Session observation.
  * @returns direct-child rows in parent catalog event order.
  * @throws {@link SubagentError} when query or catalog projection is unavailable.
  */
@@ -37,12 +36,6 @@ export async function listChildren(
   parentSessionId: SessionId,
   signal?: AbortSignal,
 ): Promise<SubagentCatalogEntry[]> {
-  const options = signal === undefined ? {} : { signal }
-  // An unreadable projection falls back to the observation's normal Session diagnostics.
-  const projected = await catalogProjection(ctx, parentSessionId, options).catch(() => undefined)
-  if (!signal?.aborted && projected?.values.subagentCatalog !== undefined && !('error' in projected)) {
-    return projected.values.subagentCatalog
-  }
   const query = ctx.get('sessionQuery')
   if (query === undefined) {
     throw new SubagentError(
@@ -50,7 +43,9 @@ export async function listChildren(
       'SUBAGENT_CONTROL_QUERY_UNAVAILABLE',
     )
   }
-  using parent = await query.observeSession(parentSessionId, options)
+  using parent = await query.observeSession(parentSessionId, {
+    ...signal === undefined ? {} : { signal },
+  })
   const entries = parent.projections?.values.subagentCatalog
   if (entries === undefined) {
     throw new SubagentError(
@@ -59,17 +54,6 @@ export async function listChildren(
     )
   }
   return entries
-}
-
-/** Read only the catalog key. A Session attached during the header lookup takes precedence. */
-async function catalogProjection(ctx: Context, id: SessionId, options: { signal?: AbortSignal }): Promise<ProjectionSnapshot | undefined> {
-  const sessions = ctx.get('sessions')
-  let live = sessions?.get(id)
-  const stored = live === undefined ? await ctx.get('sessionPersistence')?.stat(id, options) : undefined
-  live ??= sessions?.get(id)
-  if (live !== undefined) return ctx.sessionProjections.getProjections(live, ['subagentCatalog'])
-  if (stored?.header.id === id) return ctx.sessionProjections.getProjectionsFromCache(stored.header, ['subagentCatalog'])
-  return undefined
 }
 
 /**

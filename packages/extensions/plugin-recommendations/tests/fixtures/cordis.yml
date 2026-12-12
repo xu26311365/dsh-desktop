@@ -19,6 +19,8 @@
       name: cordis:agents
     - id: loop
       name: cordis:loop
+      config:
+        agents: []
     - id: access
       name: cordis:access
     - id: manager

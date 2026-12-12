@@ -11,6 +11,7 @@ import type {
   SessionPersistenceSnapshot,
 } from '@deepseek-ai/dsh-session-persistence'
 import type { ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
+import type {} from '@deepseek-ai/dsh-session-projection-cache'
 import { SESSION_QUERY_DEFAULT_PREPARED_SESSION_CACHE_SIZE, SessionQueryError } from './config.ts'
 
 /** One exact immutable Session cut retained for the caller's read lifetime. */
@@ -31,9 +32,6 @@ export interface SessionObservation extends Disposable {
    * Immutable contiguous events at {@link cursor}. A live observation
    * materializes this array on first read, so a consumer that reads only the
    * header, cursor, or projections never copies the log.
-   * @deprecated Existing logic may remain unmigrated for now, but new calls are prohibited.
-   * Compute Session-derived data through its owning Projection state or read event payloads explicitly with `readEvents()`.
-   * See the [Agent Note](../../../../.agents/notes/implemented/architecture/2026-09-09-deprecate-synchronous-session-event-reads.md).
    */
   readonly events: readonly SessionEvent[]
   /** Last observed event seq, or -1 for an empty log. */
@@ -148,7 +146,6 @@ export class SessionObservationReader {
           persistenceIdentity: persistence.identity,
           revision: snapshot.revision,
           data,
-          // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
           events: data.snapshotEvents(),
           refs: 0,
         }
@@ -158,8 +155,6 @@ export class SessionObservationReader {
       let projections: ProjectionSnapshot | undefined
       try {
         projections = projectionMode === 'none' ? undefined : this.preparedProjections(entry)
-        // A unit stopped by a failed transition fails the read as its own fold did.
-        if (projections !== undefined && 'error' in projections) throw projections.error
       } catch (error: unknown) {
         throw new SessionQueryError(
           `failed to project session "${sessionId}": ${errorMessage(error)}`,
@@ -268,7 +263,6 @@ export class SessionObservationReader {
         header: entry.data.header,
         inheritedEventCount: entry.data.inheritedEventCount,
         persistedEventCount: entry.persistedEventCount,
-        // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
         events: entry.events,
         cursor: entry.events.at(-1)?.seq ?? -1,
         revision: entry.revision,
@@ -302,9 +296,7 @@ export class SessionObservationReader {
     try {
       projections = projectionMode === 'none'
         ? undefined
-        : this.ctx.get('sessionProjections')?.getProjections(session)
-      // A unit stopped by a failed transition fails the read as its own fold did.
-      if (projections !== undefined && 'error' in projections) throw projections.error
+        : this.ctx.get('sessionProjections')?.snapshot(session)
     } catch (error: unknown) {
       throw new SessionQueryError(
         `failed to project session "${session.id}": ${errorMessage(error)}`,
@@ -318,7 +310,6 @@ export class SessionObservationReader {
         source: 'live',
         header: session.header,
         inheritedEventCount: session.inheritedEventCount,
-        // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
         get events() {
           // oxlint-disable-next-line typescript/no-deprecated -- Existing Session history read; migration deferred.
           materialized ??= session.snapshotEvents(SessionLogOffset(0), seq)
@@ -338,7 +329,12 @@ export class SessionObservationReader {
   }
 
   private preparedProjections(entry: PreparedEntry): ProjectionSnapshot | undefined {
-    return this.ctx.get('sessionProjections')?.getProjections(entry.data)
+    const registry = this.ctx.get('sessionProjections')
+    if (registry === undefined) return undefined
+    const cache = this.ctx.get('sessionProjectionCache')
+    return cache === undefined
+      ? registry.hydrate(entry.data, {}, entry.events, SessionLogOffset(0))
+      : cache.hydratePrepared(entry.data, entry.events)
   }
 }
 

@@ -135,9 +135,12 @@ ctx.llm.registerAdapter(['my-provider'], adapter)
 
 - id: agent-loop
   name: '@deepseek-ai/dsh-agent-loop'
+  config:
+    agents:
+      - id: main
+        provider: my-provider
+        model: my-model-v1
 ```
-
-循环不会从配置启动 Agent。应用插件通过 `ctx.agents.create({ sessionId, agentOptions: { provider: 'my-provider', model: 'my-model-v1' } })` 创建。
 
 ## 实战参考
 

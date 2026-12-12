@@ -30,6 +30,9 @@
       "path": "../../session/session-projection"
     },
     {
+      "path": "../../session/session-projection-cache"
+    },
+    {
       "path": "../../session/session-title"
     },
     {

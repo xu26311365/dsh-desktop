@@ -95,6 +95,7 @@ export function presentAccount(view: TencentMeetingState, text: Text): Connector
   switch (account.state) {
     case 'unchecked': return failed ? unavailable(false) : { phase: 'checking', status: text('status.checking'), buttons: [], notes: [] }
     case 'not-installed': return unavailable(true)
+    case 'unverified': return unavailable(false)
     case 'signed-out':
       return {
         phase: 'disconnected', status: text('status.disconnected'), badge: text('badge.disconnected'),
@@ -108,8 +109,7 @@ export function presentAccount(view: TencentMeetingState, text: Text): Connector
           label: text('action.signOut'), command: SIGN_OUT,
           confirm: { title: text('signOut.title'), body: text('signOut.body'), label: text('action.signOut') },
         }],
-        detail: account.userName === undefined ? text('detail.connected') : text('detail.connectedAs', { name: account.userName }),
-        notes: [], ...failure,
+        detail: text('detail.connected', { name: account.userName }), notes: [], ...failure,
       }
     /* jscpd:ignore-end */
     /* v8 ignore next -- closed account state union */

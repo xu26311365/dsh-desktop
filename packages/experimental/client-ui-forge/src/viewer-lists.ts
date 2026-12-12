@@ -4,15 +4,13 @@
  * Readers of one repository scope share one poller, which reads every list of every due host each round, hosts in
  * parallel and each host's lists one after another, so one host has at most one read in flight. A host whose read
  * failed is read again later each time, as status polling waits after consecutive failures, while the other hosts
- * keep their cadence. A scope that names a repository reads only the host the repository is on. The lists of a scope
- * stay after its last reader leaves, with the time each host is due, so its next reader starts with them and reads
- * only the hosts that are due by then.
+ * keep their cadence. A scope that names a repository reads only the host the repository is on.
  */
 
 import type {
-  ChangeRequestState, ForgeFailure, ForgeViewerFilter, ForgeViewerList, ForgeViewerQuery, ForgeViewerSource,
+  ForgeFailure, ForgeViewerFilter, ForgeViewerList, ForgeViewerQuery, ForgeViewerSource,
 } from '@deepseek-ai/dsh-experimental-forge/types'
-import type { ForgeReviewCountFrame, ForgeReviewFrame, ForgeReviewHost, ForgeReviewList, ForgeReviewQuery } from './types.ts'
+import type { ForgeReviewCountFrame, ForgeReviewFrame, ForgeReviewHost, ForgeReviewList, ForgeReviewRepository } from './types.ts'
 
 /** The lists in the order the page shows them. */
 const FILTERS: readonly ForgeViewerFilter[] = ['review-requested', 'authored', 'involved']
@@ -43,17 +41,8 @@ export interface ViewerListTiming {
   readonly pageSize: number
 }
 
-/**
- * Most scopes whose lists stay while no reader streams them; the scope left longest ago goes first. It bounds what the
- * hub holds.
- */
-const KEPT_SCOPES = 8
-
-/** The states in the order a list holds them. */
-const STATES: readonly ChangeRequestState[] = ['open', 'merged', 'closed']
-
-/** One list read without its viewer: a list of no state names none. */
-type ListRead = Omit<ForgeViewerList, 'viewer'> & { readonly viewer: string | null }
+/** One repository on one host to list in, or null for every repository of every host. */
+export type ViewerScope = ForgeReviewRepository | null
 
 /** A stream's latest undelivered frame; a newer frame replaces one the reader has not taken. */
 export class Reader<T> {
@@ -185,47 +174,31 @@ interface Target {
   readonly key: string
 }
 
-/** The readers of one query, the poller they share while there are any, when each host is read next, and what was read. */
+/** The readers of one repository scope, the poller they share, when each host is read next, and what was read. */
 class Scope {
   readonly readers = new Set<Reader<ForgeReviewFrame>>()
   readonly hosts = new Map<string, ForgeReviewHost>()
   readonly schedule: HostSchedule
   reading = false
-  /** The poller, while some reader streams the scope. */
-  poller: Poller | undefined
+  readonly poller: Poller
 
   /**
-   * @param query - what the scope lists, with its states each once and in list order.
-   * @param read - reads the scope's due hosts once, every host when `forced`; resolves to the wait before the next round.
+   * @param repository - the repository the scope lists in, or null for every repository of every host.
+   * @param round - reads the scope's due hosts once, every host when `forced`; resolves to the wait before the next round.
    * @param delay - milliseconds between two reads of a host after the given number of consecutive failed reads.
    */
   constructor(
-    readonly query: ForgeReviewQuery,
-    private readonly read: (scope: Scope, signal: AbortSignal, forced: boolean) => Promise<number>,
+    readonly repository: ViewerScope,
+    round: (scope: Scope, signal: AbortSignal, forced: boolean) => Promise<number>,
     delay: (failures: number) => number,
   ) {
     this.schedule = new HostSchedule(delay)
-  }
-
-  /** Start the rounds unless they run; the first round begins before this returns. */
-  start(): void {
-    this.poller ??= new Poller((signal, forced) => this.read(this, signal, forced))
-  }
-
-  /**
-   * Stop the rounds and keep what was read. A read still in flight records nothing more.
-   * @returns settles once the poller stopped.
-   */
-  async stop(): Promise<void> {
-    const poller = this.poller
-    this.poller = undefined
-    this.reading = false
-    await poller?.stop()
+    this.poller = new Poller((signal, forced) => round(this, signal, forced))
   }
 
   /** The hosts the scope reads, in registration and configuration order: every host, or the one its repository is on. */
   targets(order: readonly ForgeViewerSource[]): Target[] {
-    const only = this.query.repository?.host.toLowerCase()
+    const only = this.repository?.host.toLowerCase()
     return order.flatMap(source => source.hosts.filter(host => only === undefined || host === only)
       .map(host => ({ source, host, key: hostKey(source.forge, host) })))
   }
@@ -252,53 +225,37 @@ export class ViewerLists {
   constructor(private readonly sources: ViewerListSources, private readonly timing: ViewerListTiming) {}
 
   /**
-   * Stream the lists of one query: the lists read so far first, then a frame after each read settles. Streams of the
-   * same repository, states, order, and author share their reads. The stream ends when `signal` aborts or the hub is
-   * disposed; the last stream of a query stops its reads and leaves its lists for the query's next stream, which reads
-   * a host again only once the host is due. The hub keeps the lists of the {@link KEPT_SCOPES} queries left last.
-   * @param query - the repository, states, order, and author to list.
+   * Stream the lists of one repository scope: the lists read so far first, then a frame after each read settles.
+   * The stream ends when `signal` aborts or the hub is disposed; the last stream of a scope stops its reads.
+   * @param scope - one repository on its host, or null for every repository of every host.
    * @param signal - ends the stream.
    * @returns frames, each complete.
    */
-  async *lists(query: ForgeReviewQuery, signal: AbortSignal): AsyncIterable<ForgeReviewFrame> {
+  async *lists(scope: ViewerScope, signal: AbortSignal): AsyncIterable<ForgeReviewFrame> {
     signal.throwIfAborted()
     if (this.disposed) return
-    const { repository } = query
-    const states = STATES.filter(name => query.states.includes(name))
-    const place = repository === null ? '' : `${repository.host}\n${repository.owner}/${repository.name}`.toLowerCase()
-    const key = JSON.stringify([place, states, query.order, query.author])
+    const key = scope === null ? '' : `${scope.host}\n${scope.owner}/${scope.name}`.toLowerCase()
     let state = this.scopes.get(key)
     if (state === undefined) {
       state = new Scope(
-        { ...query, states }, (created, round, forced) => this.readScope(created, round, forced),
+        scope, (created, round, forced) => this.readScope(created, round, forced),
         failures => this.delay(this.timing.listIntervalMs, failures),
       )
       this.scopes.set(key, state)
     }
     const reader = new Reader<ForgeReviewFrame>(signal)
     state.readers.add(reader)
-    // The first round begins here, so the first frame already says whether a read is under way.
-    state.start()
     reader.push(state.frame(this.sources.sources()))
     try {
       yield* reader.frames()
     } finally {
       reader.dispose()
       state.readers.delete(reader)
-      if (state.readers.size === 0) {
-        // A disposed or refreshed hub no longer holds the scope, and holds it no more for this.
-        if (this.scopes.get(key) === state) this.keep(key, state)
-        await state.stop()
+      if (state.readers.size === 0 && this.scopes.get(key) === state) {
+        this.scopes.delete(key)
+        await state.poller.stop()
       }
     }
-  }
-
-  /** Hold a scope that lost its last reader as the one left last, and drop the scopes left before the kept ones. */
-  private keep(key: string, state: Scope): void {
-    this.scopes.delete(key)
-    this.scopes.set(key, state)
-    const left = [...this.scopes].filter(([, scope]) => scope.readers.size === 0)
-    for (const [stale] of left.slice(0, Math.max(0, left.length - KEPT_SCOPES))) this.scopes.delete(stale)
   }
 
   /**
@@ -330,12 +287,9 @@ export class ViewerLists {
     await poller?.stop()
   }
 
-  /** Read every streamed list and the count again at once, and drop the lists no reader streams, which their next reader reads anew. */
+  /** Read every streamed list and the count again at once. */
   refresh(): void {
-    for (const [key, scope] of this.scopes) {
-      if (scope.poller === undefined) this.scopes.delete(key)
-      else scope.poller.refresh()
-    }
+    for (const scope of this.scopes.values()) scope.poller.refresh()
     this.countPoller?.refresh()
   }
 
@@ -357,13 +311,13 @@ export class ViewerLists {
    */
   async dispose(): Promise<void> {
     this.disposed = true
-    const scopes = [...this.scopes.values()]
-    const counting = this.countPoller
-    for (const scope of scopes) for (const reader of scope.readers) reader.end()
+    const pollers = [...this.scopes.values()].map(scope => scope.poller)
+    if (this.countPoller !== undefined) pollers.push(this.countPoller)
+    for (const scope of this.scopes.values()) for (const reader of scope.readers) reader.end()
     for (const reader of this.countReaders) reader.end()
     this.scopes.clear()
     this.countPoller = undefined
-    await Promise.all([...scopes.map(async (scope) => { await scope.stop() }), counting?.stop()])
+    await Promise.all(pollers.map(async (poller) =>{  await poller.stop() }))
   }
 
   /**
@@ -373,27 +327,20 @@ export class ViewerLists {
   private async readScope(scope: Scope, signal: AbortSignal, forced: boolean): Promise<number> {
     const started = Date.now()
     const targets = scope.targets(this.sources.sources())
-    const { states, order, author } = scope.query
-    const repository = scope.query.repository === null ? null : { owner: scope.query.repository.owner, name: scope.query.repository.name }
-    // The navigation counts the open requests of every author in every repository, which only such a list also totals.
-    const counted = repository === null && author === null && states.length === 1 && states[0] === 'open'
-    const due = targets.filter(target => forced || scope.schedule.due(target.key, started))
-    // A reader that returns before any host is due keeps the lists it was given, and no read is announced.
-    if (due.length > 0) {
-      scope.reading = true
-      this.publish(scope)
-    }
-    await Promise.all(due.map(async ({ source, host, key }) => {
+    const repository = scope.repository === null ? null : { owner: scope.repository.owner, name: scope.repository.name }
+    scope.reading = true
+    this.publish(scope)
+    await Promise.all(targets.filter(target => forced || scope.schedule.due(target.key, started)).map(async ({ source, host, key }) => {
       let succeeded = true
       let hostFailure: ForgeFailure | undefined
       for (const filter of FILTERS) {
         if (!source.filters.has(filter)) continue
-        const page = { host, filter, repository, limit: Math.min(source.maxItems, this.timing.pageSize), order, author }
-        const result = hostFailure ?? await this.readStates(source.forge, page, states, signal)
+        const query: ForgeViewerQuery = { host, filter, repository, limit: Math.min(source.maxItems, this.timing.pageSize) }
+        const result = hostFailure ?? await this.read(() => this.sources.list(source.forge, query, signal), signal)
         if (signal.aborted) return
         if ('code' in result && HOST_FAILURES.has(result.code)) hostFailure = result
         succeeded = this.settle(scope, source, host, filter, result) && succeeded
-        if (counted && !('code' in result) && filter === 'review-requested') {
+        if (repository === null && !('code' in result) && filter === 'review-requested') {
           this.counts.set(key, result.total)
           this.publishCount()
         }
@@ -408,11 +355,8 @@ export class ViewerLists {
       }
       scope.schedule.settle(key, started, succeeded)
     }))
-    // A round whose poller stopped meanwhile tells the scope's readers nothing: another poller's round may be reading.
-    if (!signal.aborted && scope.reading) {
-      scope.reading = false
-      this.publish(scope)
-    }
+    scope.reading = false
+    if (!signal.aborted) this.publish(scope)
     return scope.schedule.wait(targets.map(target => target.key), Date.now())
   }
 
@@ -454,37 +398,20 @@ export class ViewerLists {
     }
   }
 
-  /**
-   * Read one list in each of `states` at the same time and join what they hold: the change requests state after state
-   * and the sum of their sizes. The first state in that order that fails fails the list.
-   */
-  private async readStates(
-    forge: string, page: Omit<ForgeViewerQuery, 'state'>, states: readonly ChangeRequestState[], signal: AbortSignal,
-  ): Promise<ListRead | ForgeFailure> {
-    const reads = await Promise.all(states.map(async state =>
-      await this.read(() => this.sources.list(forge, { ...page, state }, signal), signal)))
-    let joined: ListRead = { viewer: null, items: [], total: 0 }
-    for (const read of reads) {
-      if ('code' in read) return read
-      joined = { viewer: read.viewer, items: [...joined.items, ...read.items], total: joined.total + read.total }
-    }
-    return joined
-  }
-
   /** Record one list read; resolves to whether it succeeded. */
   private settle(
-    scope: Scope, source: ForgeViewerSource, host: string, filter: ForgeViewerFilter, result: ListRead | ForgeFailure,
+    scope: Scope, source: ForgeViewerSource, host: string, filter: ForgeViewerFilter, result: ForgeViewerList | ForgeFailure,
   ): boolean {
     const key = hostKey(source.forge, host)
     const current = scope.hosts.get(key) ?? emptyHost(source, host)
     const previous = current.lists[filter] ?? EMPTY_LIST
-    if ('code' in result) {
-      scope.hosts.set(key, { ...current, lists: { ...current.lists, [filter]: { ...previous, failure: result } } })
-      return false
-    }
-    const list: ForgeReviewList = { items: result.items, total: result.total, fetchedAt: Date.now(), failure: null }
-    scope.hosts.set(key, { ...current, viewer: result.viewer ?? current.viewer, lists: { ...current.lists, [filter]: list } })
-    return true
+    const list: ForgeReviewList = 'code' in result
+      ? { ...previous, failure: result }
+      : { items: result.items, total: result.total, fetchedAt: Date.now(), failure: null }
+    scope.hosts.set(key, {
+      ...current, viewer: 'code' in result ? current.viewer : result.viewer, lists: { ...current.lists, [filter]: list },
+    })
+    return !('code' in result)
   }
 
   private publish(scope: Scope): void {
@@ -509,7 +436,7 @@ export class ViewerLists {
 const EMPTY_LIST: ForgeReviewList = { items: null, total: 0, fetchedAt: null, failure: null }
 
 /** Failures that the other lists of the host would meet in the same round, so the round reads them no further. */
-const HOST_FAILURES: ReadonlySet<ForgeFailure['code']> = new Set(['unauthenticated', 'rate-limited', 'tool-missing', 'unavailable'])
+const HOST_FAILURES: ReadonlySet<ForgeFailure['code']> = new Set(['unauthenticated', 'rate-limited', 'unavailable'])
 
 /** The identity of one host of one provider. */
 function hostKey(forge: string, host: string): string {

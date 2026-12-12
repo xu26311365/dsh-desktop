@@ -9,9 +9,9 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createLiveSession, mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
-import { buildForkSeed, SESSION_FORMAT_VERSION, type SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
+import { buildForkSeed, SESSION_FORMAT_VERSION, type SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
-import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session } from '@deepseek-ai/dsh-session'
 import * as JsonlSessionPersistence from '@deepseek-ai/dsh-session-persistence-jsonl'
 import { generationLogPath } from '../../../session/session-persistence-jsonl/src/format.ts'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
@@ -51,7 +51,7 @@ async function setup(
     ...options.compression === undefined ? {} : { compression: options.compression },
   })
   persistenceDisposers.push(() => persistence.dispose())
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, { agents: [] })
   await ctx.plugin(TestSessionQuery)
   await mountWorkingDirectoryFixture(ctx)
   if (ctx.get('sessionProjections') === undefined) await ctx.plugin(SessionProjectionRegistry)
@@ -67,14 +67,6 @@ async function setup(
     })()
     : await loop.create(brandString<SessionId>('parent'), { provider: 'mock', model: 'mock' })
   return { ctx, parent, root }
-}
-
-async function storedParent(ctx: Context, id: string, events: readonly SessionEvent[] = []): Promise<SessionId> {
-  const sessionId = brandString<SessionId>(id)
-  await seedStoredSession(ctx.sessionPersistence, {
-    id: sessionId, version: SESSION_FORMAT_VERSION, createdAt: 1, isSeeded: false,
-  }, events)
-  return sessionId
 }
 
 const testSignal = new AbortController().signal
@@ -151,66 +143,37 @@ describe('direct-child catalog reader', () => {
     ])
     expect(children.every(child => Number.isFinite(child.createdAt))).toBe(true)
     expect(listSessions).not.toHaveBeenCalled()
-    expect(observeSession).not.toHaveBeenCalled()
+    expect(observeSession).toHaveBeenCalledOnce()
   })
 
-  it.each([
-    { members: [] }, { members: [child('grandchild', 'external')] },
-  ])('uses the stored catalog without opening its log ($members)', async ({ members }) => {
-    const { ctx } = await setup([])
-    const id = await storedParent(ctx, 'stored-parent')
-    const cached = vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache')
-      .mockReturnValue({ asOfSeq: -1, values: { subagentCatalog: members }, meta: {} })
-    const open = vi.spyOn(ctx.sessionPersistence, 'open')
-    const observe = vi.spyOn(ctx.sessionQuery, 'observeSession')
-    expect(await listChildren(ctx, id)).toEqual(members)
-    expect(cached).toHaveBeenCalledWith(expect.objectContaining({ id }), ['subagentCatalog'])
-    expect(open).not.toHaveBeenCalled()
-    expect(observe).not.toHaveBeenCalled()
-  })
-
-  it('uses a parent that attaches during the stored header read', async () => {
-    const { ctx } = await setup([])
-    const id = brandString<SessionId>('attaching-parent')
-    vi.spyOn(ctx.sessionPersistence, 'stat').mockImplementationOnce(async () => {
-      const live = await createLiveSession(ctx, { id })
-      catalog(live, [child('attached-child')])
-      return undefined
-    })
-    const cached = vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache')
-    expect(await listChildren(ctx, id)).toEqual([child('attached-child')])
-    expect(cached).not.toHaveBeenCalled()
-  })
-
-  it.each(['missing', 'unreadable'])('releases the observation used for a %s cached catalog', async (cache) => {
-    const { ctx } = await setup([])
+  it('releases its observation after reading the catalog view', async () => {
+    const { ctx, parent } = await setup([])
     const childId = brandString<SessionId>('cold-state-child')
-    const parentId = await storedParent(ctx, 'uncached-parent', [{
-      type: 'subagent/catalog', seq: SessionSeq(0), time: 1,
-      data: { version: 0, childId, childCreatedAt: 3, mode: 'one-shot', label: 'state child' },
-    }])
-    if (cache === 'unreadable') {
-      vi.spyOn(ctx.sessionProjections, 'getProjectionsFromCache').mockImplementationOnce(() => { throw new Error('invalid cached view') })
-    }
-    using observed = await ctx.sessionQuery.observeSession(parentId)
+    parent.session.append('subagent/catalog', {
+      version: 0,
+      childId,
+      childCreatedAt: 3,
+      mode: 'one-shot',
+      label: 'state child',
+    })
+    using observed = await ctx.sessionQuery.observeSession(parent.id)
     const dispose = vi.fn()
     vi.spyOn(ctx.sessionQuery, 'observeSession').mockResolvedValue({
       ...observed,
       [Symbol.dispose]: dispose,
     })
-    expect(await listChildren(ctx, parentId)).toEqual([{
+    expect(await listChildren(ctx, parent.id)).toEqual([{
       id: childId, createdAt: 3, label: 'state child', mode: 'one-shot',
     }])
     expect(dispose).toHaveBeenCalledOnce()
   })
 
   it('releases the observation when its catalog projection is unavailable', async () => {
-    const { ctx } = await setup([])
-    const id = await storedParent(ctx, 'uncached-parent')
-    using observed = await ctx.sessionQuery.observeSession(id, { projectionMode: 'none' })
+    const { ctx, parent } = await setup([])
+    using observed = await ctx.sessionQuery.observeSession(parent.id, { projectionMode: 'none' })
     const dispose = vi.fn()
     vi.spyOn(ctx.sessionQuery, 'observeSession').mockResolvedValue({ ...observed, [Symbol.dispose]: dispose })
-    await expect(listChildren(ctx, id)).rejects.toMatchObject({
+    await expect(listChildren(ctx, parent.id)).rejects.toMatchObject({
       code: 'SUBAGENT_CONTROL_PROJECTIONS_UNAVAILABLE',
     })
     expect(dispose).toHaveBeenCalledOnce()
@@ -225,7 +188,7 @@ describe('direct-child catalog reader', () => {
     })
     const failure = new Error('parent read failed')
     vi.spyOn(ctx.sessionQuery, 'observeSession').mockRejectedValue(failure)
-    await expect(listChildren(ctx, brandString<SessionId>('unknown-parent'))).rejects.toBe(failure)
+    await expect(listChildren(ctx, parent.id)).rejects.toBe(failure)
   })
 
   it('ignores inherited fork facts and accepts facts in the fork own suffix', async () => {
@@ -304,7 +267,7 @@ describe('direct-child catalog reader', () => {
     })
   })
 
-  it('requires the query service only on a catalog miss', async () => {
+  it('fails loud when the query service is unavailable', async () => {
     const withoutProjection = new Context()
     await withoutProjection.plugin(SessionStore)
     await mountWorkingDirectoryFixture(withoutProjection)
@@ -312,8 +275,7 @@ describe('direct-child catalog reader', () => {
     await withoutProjection.plugin(SessionProjectionRegistry)
     await withoutProjection.plugin(SubagentRuntime)
     const parent = await createLiveSession(withoutProjection, { id: brandString<SessionId>('parent') })
-    expect(await listChildren(withoutProjection, parent.id)).toEqual([])
-    await expect(listChildren(withoutProjection, brandString<SessionId>('unknown'))).rejects.toMatchObject({
+    await expect(listChildren(withoutProjection, parent.id)).rejects.toMatchObject({
       code: 'SUBAGENT_CONTROL_QUERY_UNAVAILABLE',
     })
   })
@@ -340,7 +302,7 @@ describe('SubagentRuntime.listDescendants', () => {
     const local = await createLiveSession(ctx, { id: brandString<SessionId>('local-child') })
     catalog(parent.session, [child('external-child', 'external'), child('local-child')])
     catalog(local, [child('nested-external', 'external')])
-    const read = vi.spyOn(ctx.sessionProjections, 'getProjections')
+    const observe = vi.spyOn(ctx.sessionQuery, 'observeSession')
 
     expect(await ctx.subagents.listDescendants(parent.id)).toEqual([
       { kind: 'child', id: brandString<SessionId>('external-child'), mode: 'external', label: 'external-child',
@@ -350,7 +312,7 @@ describe('SubagentRuntime.listDescendants', () => {
       { kind: 'child', id: brandString<SessionId>('nested-external'), mode: 'external', label: 'nested-external',
         activity: 'inactive', hasChildren: false, parentId: local.id, depth: 2 },
     ])
-    expect(read.mock.calls.map(([session]) => session.header.id)).toEqual([parent.id, local.id])
+    expect(observe.mock.calls.map(([id]) => id)).toEqual([parent.id, local.id])
   })
 
   it('walks parent catalogs in event order without enumerating unrelated Sessions or reading descriptors', async () => {
@@ -362,7 +324,7 @@ describe('SubagentRuntime.listDescendants', () => {
     catalog(parent.session, [{ ...child('branch'), createdAt: 20 }, { ...child('sibling', 'one-shot'), createdAt: 10 }])
     catalog(branch, [child('leaf')])
     const listSessions = vi.spyOn(ctx.sessionQuery, 'listSessions')
-    const read = vi.spyOn(ctx.sessionProjections, 'getProjections')
+    const observeSession = vi.spyOn(ctx.sessionQuery, 'observeSession')
 
     expect(await ctx.subagents.listDescendants(parent.id)).toEqual([
       { kind: 'child', id: branch.id, mode: 'continuable', label: 'branch', activity: 'running', hasChildren: true, parentId: parent.id, depth: 1 },
@@ -370,7 +332,7 @@ describe('SubagentRuntime.listDescendants', () => {
       { kind: 'child', id: sibling.id, mode: 'one-shot', label: 'sibling', activity: 'running', hasChildren: false, parentId: parent.id, depth: 1 },
     ])
     expect(listSessions).not.toHaveBeenCalled()
-    expect(read.mock.calls.map(([session]) => session.header.id)).toEqual([parent.id, branch.id, leaf.id, sibling.id])
+    expect(observeSession.mock.calls.map(([id]) => id)).toEqual([parent.id, branch.id, leaf.id, sibling.id])
   })
 
   it('reads a cold child catalog without loading an Agent or requiring a descriptor', async () => {
@@ -410,10 +372,10 @@ describe('SubagentRuntime.listDescendants', () => {
     catalog(parent.session, [child('branch'), child('leaf')])
     catalog(branch, [child('leaf')])
     catalog(leaf, [child('parent'), child('branch')])
-    const read = vi.spyOn(ctx.sessionProjections, 'getProjections')
+    const observe = vi.spyOn(ctx.sessionQuery, 'observeSession')
     const rows = await ctx.subagents.listDescendants(parent.id)
     expect(rows.map(row => row.id)).toEqual([branch.id, leaf.id])
-    expect(read).toHaveBeenCalledTimes(3)
+    expect(observe).toHaveBeenCalledTimes(3)
   })
 
   it('returns no descendants from an empty root catalog', async () => {
@@ -449,23 +411,21 @@ describe('SubagentRuntime.listDescendants', () => {
     ['unavailable', 'unavailable branch'],
   ] as const)('contains a %s branch read failure and continues with siblings', async (reason, failure) => {
     const { ctx, parent } = await setup([])
+    const branch = await createLiveSession(ctx, { id: brandString<SessionId>('branch') })
     const hidden = await createLiveSession(ctx, { id: brandString<SessionId>('hidden') })
-    const branchId = await storedParent(ctx, 'branch', [{
-      type: 'subagent/catalog', seq: SessionSeq(0), time: 1,
-      data: { version: 0, childId: hidden.id, childCreatedAt: 1, mode: 'one-shot' },
-    }])
     const sibling = await createLiveSession(ctx, { id: brandString<SessionId>('sibling') })
     catalog(parent.session, [child('branch'), child('sibling')])
+    catalog(branch, [child('hidden')])
     const observe = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
     vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation((id, options) => {
-      if (id === branchId) {
+      if (id === branch.id) {
         // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Persistence failures can reject with non-Error values.
         return Promise.reject(failure)
       }
       return observe(id, options)
     })
     const rows = await ctx.subagents.listDescendants(parent.id)
-    expect(rows[0]).toEqual({ kind: 'diagnostic', id: branchId, parentId: parent.id, depth: 1, reason })
+    expect(rows[0]).toEqual({ kind: 'diagnostic', id: branch.id, parentId: parent.id, depth: 1, reason })
     expect(rows[1]).toMatchObject({ kind: 'child', id: sibling.id })
     expect(rows.some(row => row.id === hidden.id)).toBe(false)
   })
@@ -497,11 +457,11 @@ describe('SubagentRuntime.listDescendants', () => {
     const observe = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
     const failure = new Error('root unavailable')
     vi.spyOn(ctx.sessionQuery, 'observeSession').mockRejectedValueOnce(failure)
-    await expect(ctx.subagents.listDescendants(child('absent').id)).rejects.toBe(failure)
-    const branchId = await storedParent(ctx, 'branch')
+    await expect(ctx.subagents.listDescendants(parent.id)).rejects.toBe(failure)
+    const branch = await createLiveSession(ctx, { id: brandString<SessionId>('branch') })
     catalog(parent.session, [child('branch')])
     vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation((id, options) =>
-      observe(id, id === branchId ? { ...options, projectionMode: 'none' } : options),
+      observe(id, id === branch.id ? { ...options, projectionMode: 'none' } : options),
     )
     await expect(ctx.subagents.listDescendants(parent.id)).rejects.toMatchObject({ code: 'SUBAGENT_CONTROL_PROJECTIONS_UNAVAILABLE' })
   })
@@ -528,12 +488,12 @@ describe('SubagentRuntime.listDescendants', () => {
 
   it.each([false, true])('cancels the traversal when a branch read settles (failure: %s)', async (reject) => {
     const { ctx, parent } = await setup([])
-    const branchId = await storedParent(ctx, 'branch')
+    const branch = await createLiveSession(ctx, { id: brandString<SessionId>('branch') })
     catalog(parent.session, [child('branch')])
     const controller = new AbortController()
     const observe = ctx.sessionQuery.observeSession.bind(ctx.sessionQuery)
     const observed = vi.spyOn(ctx.sessionQuery, 'observeSession').mockImplementation(async (id, options) => {
-      if (id !== branchId) return observe(id, options)
+      if (id !== branch.id) return observe(id, options)
       const observation = await observe(id, options)
       controller.abort()
       if (reject) {

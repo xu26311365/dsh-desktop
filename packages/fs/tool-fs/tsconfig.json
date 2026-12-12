@@ -39,7 +39,7 @@
       "path": "../fs-local"
     },
     {
-      "path": "../fs-exec-host"
+      "path": "../fs-env"
     },
     {
       "path": "../fs-observation-policy"
@@ -72,7 +72,7 @@
       "path": "../../session/working-directory"
     },
     {
-      "path": "../../experimental/exec-host"
+      "path": "../../experimental/environment"
     }
   ]
 }

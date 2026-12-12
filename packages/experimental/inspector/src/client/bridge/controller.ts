@@ -8,17 +8,13 @@ import { untitledClientLabel } from './locales.ts'
 /**
  * Start the browser source transport for one validated Host bootstrap.
  * @param bootstrap - Host-injected endpoint and resource limits.
- * @param disconnected - Called after each transport close; a restarted Worker requires a new bootstrap token.
  * @returns The active reconnecting Client source after its tab identity is claimed.
  */
-export async function startInspectorClient(
-  bootstrap: InspectorClientBootstrap,
-  disconnected: () => void = () => {},
-): Promise<ClientInspectorSource> {
+export async function startInspectorClient(bootstrap: InspectorClientBootstrap): Promise<ClientInspectorSource> {
   const label = document.title || untitledClientLabel
   const realmSource = await ClientRealmSource.claim(label)
   try {
-    return new ClientInspectorSource(bootstrap, label, undefined, realmSource, disconnected)
+    return new ClientInspectorSource(bootstrap, label, undefined, realmSource)
   } catch (error) {
     realmSource.close()
     throw error

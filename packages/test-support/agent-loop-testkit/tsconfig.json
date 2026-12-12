@@ -51,9 +51,6 @@
       "path": "../../session/working-directory"
     },
     {
-      "path": "../../context/working-directory-context"
-    },
-    {
       "path": "../../fs/fs-local"
     },
     {

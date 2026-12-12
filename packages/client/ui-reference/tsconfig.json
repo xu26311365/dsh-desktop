@@ -24,9 +24,6 @@
       "path": "../../context/session-reference"
     },
     {
-      "path": "../../core/session"
-    },
-    {
       "path": "../../typert/protocol"
     },
     {
@@ -37,9 +34,6 @@
     },
     {
       "path": "../locale/tsconfig.client.json"
-    },
-    {
-      "path": "../store"
     },
     {
       "path": "../ui-input-trigger"
@@ -58,9 +52,6 @@
     },
     {
       "path": "../ui-sidebar-right"
-    },
-    {
-      "path": "../ui-workspace/tsconfig.client.json"
     }
   ]
 }

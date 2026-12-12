@@ -19,7 +19,7 @@
       "path": "../../util/brand"
     },
     {
-      "path": "../../util/error"
+      "path": "../../llm/llm"
     },
     {
       "path": "../../sandbox/sandbox"

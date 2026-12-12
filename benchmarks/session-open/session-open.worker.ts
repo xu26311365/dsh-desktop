@@ -7,7 +7,10 @@ import { Context } from '@deepseek-ai/cordis'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
-import type { SessionId } from '@deepseek-ai/dsh-session'
+import {
+  type SessionId,
+  SessionLogOffset,
+} from '@deepseek-ai/dsh-session'
 import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionStore, { Session, SessionPreparation } from '@deepseek-ai/dsh-session-store'
 import AgentRegistry, { type AgentHandle } from '@deepseek-ai/dsh-agent'
@@ -174,7 +177,7 @@ class SessionBenchmarkHost {
         observation[Symbol.dispose]()
       })
     }
-    if (agentScenario) await ctx.plugin(AgentLoop, {})
+    if (agentScenario) await ctx.plugin(AgentLoop, { agents: [] })
     return new SessionBenchmarkHost(ctx, scenario, history)
   }
 
@@ -239,7 +242,12 @@ class SessionBenchmarkHost {
     this.preparation = preparation
     const sessionRestoreMs = performance.now() - phaseStarted
     phaseStarted = performance.now()
-    const projection = this.ctx.sessionProjections.getProjections(preparation.session)
+    const projection = this.ctx.sessionProjections.hydrate(
+      preparation.session,
+      {},
+      seed,
+      SessionLogOffset(0),
+    )
     const projectionMs = performance.now() - phaseStarted
     this.retained = { preparation, projection, seed }
     return {

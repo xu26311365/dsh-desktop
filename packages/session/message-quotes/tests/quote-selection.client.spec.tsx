@@ -4,7 +4,7 @@ import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/cl
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@testing-library/react'
-import { QuoteSelectionAction, type SelectionActionOwnerProps } from '../src/client/QuoteSelection.tsx'
+import { QuoteSelectionAction } from '../src/client/QuoteSelection.tsx'
 import { brandString } from '@deepseek-ai/dsh-brand'
 
 afterEach(cleanup)
@@ -12,17 +12,13 @@ afterEach(cleanup)
 type Props = ComponentProps<typeof QuoteSelectionAction>
 function props(enabled = true, subagent: SessionSnapshot['subagent'] = null) {
   const inputActions = { insertQuote: vi.fn(() => true) }
-  const renderSlot = vi.fn((_name: 'conversation.chat.selection-actions', _owner: SelectionActionOwnerProps) => null)
-  const partial: Partial<Props> = {
+  const value = {
     trigger: 'selection',
     dismiss: vi.fn(), readText: vi.fn((): string | null => 'Hello world'), clearSelection: vi.fn(),
-    inputActions: inputActions as never,
-    renderSlot: renderSlot as never,
-    useSession: ((selector: (snapshot: SessionSnapshot) => unknown) => selector({ sessionId: brandString<SessionId>('quote-selection'), pendingSubmissions: [], running: false, removed: !enabled, openState: 'open', openError: null, hasMore: false, loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: false, promptError: null, blank: false, subagent, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false })) as never,
+    inputActions, useSession: selector => selector({ sessionId: brandString<SessionId>('quote-selection'), pendingSubmissions: [], running: false, removed: !enabled, openState: 'open', openError: null, hasMore: false, loadingOlder: false, historyLoadStatus: 'idle', historyWasPartial: false, promptError: null, blank: false, subagent, lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false }),
     t: () => 'Quote text',
-  }
-  const value = partial as Props
-  return { value, inputActions, renderSlot }
+  } as Props
+  return { value, inputActions }
 }
 
 describe('quote action consumer', () => {
@@ -39,11 +35,6 @@ describe('quote action consumer', () => {
     expect(fixture.inputActions.insertQuote).toHaveBeenLastCalledWith('Hello world')
     expect(fixture.value.clearSelection).toHaveBeenCalledOnce()
     expect(fixture.value.dismiss).toHaveBeenCalledOnce()
-    expect(fixture.renderSlot).toHaveBeenCalledWith('conversation.chat.selection-actions', {
-      readText: fixture.value.readText,
-      clearSelection: fixture.value.clearSelection,
-      dismiss: fixture.value.dismiss,
-    })
   })
 
   it('closes an invalidated source without inserting stale text', () => {

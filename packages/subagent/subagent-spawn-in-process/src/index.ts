@@ -8,7 +8,11 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { SubagentCapabilities, SubagentProvider } from '@deepseek-ai/dsh-subagent'
+import type {
+  ContinuableCreateSpec,
+  SubagentCapabilities,
+  SubagentProvider,
+} from '@deepseek-ai/dsh-subagent'
 
 export const name = 'subagent-spawn-in-process'
 // `tools` is deliberately not injected: the child factory already provides it during setup,
@@ -40,9 +44,14 @@ class SpawnInProcessProvider implements SubagentProvider {
   }
   // Context contract: a spawned child starts fresh — it never sees the parent conversation.
   readonly inheritsParentContext = false
-  readonly continuable = true
 
   constructor(readonly name: string) {}
+
+  prepareContinuable(): Promise<ContinuableCreateSpec> {
+    // A spawned child starts fresh, so it contributes no seed; the continuation
+    // manager owns every later operation on it.
+    return Promise.resolve({})
+  }
 }
 
 export function apply(ctx: Context, config: Config): void {

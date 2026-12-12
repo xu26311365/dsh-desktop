@@ -415,9 +415,6 @@ internal static class DesktopWindows
         finally { Marshal.FinalReleaseComObject(store); }
     }
 
-    internal static string ReadProcessIdentity(nint process, RequestContext context)
-        => ReadProcessAumid(process, context) ?? ReadExecutablePath(process, context) ?? throw Unavailable();
-
     private static string? ReadProcessAumid(nint process, RequestContext context)
     {
         context.Check();

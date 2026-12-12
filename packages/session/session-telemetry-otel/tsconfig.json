@@ -40,9 +40,6 @@
     },
     {
       "path": "../../telemetry/otel"
-    },
-    {
-      "path": "../../telemetry/host-environment"
     }
   ]
 }

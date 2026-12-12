@@ -70,7 +70,7 @@ async function harness(
     },
   })
   await ctx.plugin(Retry)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, { agents: [] })
   return ctx
 }
 

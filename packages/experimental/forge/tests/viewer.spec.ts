@@ -12,9 +12,7 @@ afterEach(async () => {
 
 const signal = new AbortController().signal
 
-const query: ForgeViewerQuery = {
-  host: 'fake.test', filter: 'review-requested', repository: null, limit: 20, state: 'open', order: 'updated', author: null,
-}
+const query: ForgeViewerQuery = { host: 'fake.test', filter: 'review-requested', repository: null, limit: 20 }
 
 const list: ForgeViewerList = { viewer: 'octo', items: [], total: 0 }
 

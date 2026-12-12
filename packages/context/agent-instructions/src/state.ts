@@ -15,12 +15,10 @@ import {
   ancestorChain,
   descendantDirsBetween,
   findProjectRoot,
-  instructionFileKey,
   probeScopeInstruction,
   readScopeInstruction,
   relativeDisplay,
   scopeInstructionFile,
-  type ExecutionHostFiles,
   type InstructionFileSystem,
   type LoadedInstructionFile,
 } from './files.ts'
@@ -29,15 +27,13 @@ import {
   decodeScopeKey,
   instructionCandidateGroup,
   instructionScopeKey,
-  inUserGlobalChain,
-  isExecutionHostHomeDirectory,
   isUserGlobalDirectory,
   renderInstructionChanges,
   USER_GLOBAL_DIRECTORIES,
+  USER_GLOBAL_DIRECTORY,
   USER_GLOBAL_FILE,
   type ChangeRenderItem,
   type AgentInstructionChange,
-  type InstructionHosts,
 } from './render.ts'
 
 export const name = 'agent-instructions'
@@ -143,13 +139,7 @@ function sameInstructionChange(a: AgentInstructionChange, b: AgentInstructionCha
     && a.digest === b.digest
 }
 
-/**
- * Collect the latest visible instruction changes across session history and claimed authority messages.
- * @param agent - agent owning the session history.
- * @param authorityMessages - claimed pending user messages.
- * @returns map of logical instruction scope to its latest visible change.
- */
-export function visibleInstructionChanges(
+function visibleInstructionChanges(
   agent: Agent,
   authorityMessages: readonly UserMessage[],
 ): Map<string, AgentInstructionChange> {
@@ -275,10 +265,6 @@ export async function reconcileInstructionContext(
     includeBaselineScopes: boolean
     excludedBaselineScopes?: ReadonlySet<string>
     projectRoot?: string
-    /** Host names that instruction headings give; undefined gives none. */
-    hosts?: InstructionHosts | undefined
-    /** The execution host whose files `projectFileSystem` reads; its home files join the baseline scopes. */
-    executionHost?: ExecutionHostFiles | undefined
     signal?: AbortSignal
   },
 ): Promise<ReconciledInstructionContext | undefined> {
@@ -300,7 +286,6 @@ export async function reconcileInstructionContext(
     addDirScopes(target, relativeScope(projectRoot, dir))
   }
   for (const directory of USER_GLOBAL_DIRECTORIES) baselineScopes.add(candidateScopeKey(directory, USER_GLOBAL_FILE))
-  for (const homeFile of options.executionHost?.homeFiles ?? []) baselineScopes.add(instructionScopeKey(homeFile))
   for (const dir of ancestorChain(projectRoot, cwd)) addProjectScopes(baselineScopes, dir)
   if (options.includeBaselineScopes) {
     for (const scope of baselineScopes) scopes.add(scope)
@@ -316,7 +301,7 @@ export async function reconcileInstructionContext(
   for (const scope of effective.keys()) {
     if (!options.includeBaselineScopes && baselineScopes.has(scope)) continue
     const { directory } = decodeScopeKey(scope)
-    if (inUserGlobalChain(directory)) scopes.add(candidateScopeKey(directory, USER_GLOBAL_FILE))
+    if (isUserGlobalDirectory(directory)) scopes.add(candidateScopeKey(directory, USER_GLOBAL_FILE))
     else addDirScopes(scopes, directory)
   }
   for (const touchedPath of options.touchedPaths) {
@@ -324,22 +309,11 @@ export async function reconcileInstructionContext(
   }
 
   const versions = versionStatesFor(session, versionCache)
-  // This machine's user-global files are read through `fileSystem`; every other file is on the host of the checkout,
-  // where a path names another file than on this machine while an execution host is selected.
-  const sourceOf = (scope: string): { fileSystem: InstructionFileSystem; host: string | undefined } => {
-    if (isUserGlobalDirectory(decodeScopeKey(scope).directory)) return { fileSystem, host: undefined }
-    return { fileSystem: projectFileSystem, host: options.executionHost?.id }
-  }
-  // A visible home file that this request does not read on an execution host stopped applying when that host stopped
-  // being the agent's only machine. It is removed without a probe: its path can name another file in this checkout.
-  const homeFiles = new Set(options.executionHost?.homeFiles)
-  const leftHomeFile = (scope: string): boolean => isExecutionHostHomeDirectory(decodeScopeKey(scope).directory)
-    && !homeFiles.has(scopeInstructionFile(scope, projectRoot, resolved).absolutePath)
-  const seenFiles = new Set<string>()
+  const seenAbsolutePaths = new Set<string>()
   // Per-group trimmed-content identities kept so far this pass, iterated in
-  // candidate order (base before local, harness home before shared agents root,
-  // this machine before an execution host); a later candidate matching an
-  // earlier one is a duplicate and is dropped or removed rather than rendered twice.
+  // candidate order (base before local, harness home before shared agents root);
+  // a later candidate matching an earlier one is a duplicate and is dropped or
+  // removed rather than rendered twice.
   const keptTrimmedByGroup = new Map<string, Set<string>>()
   const hasKeptTrimmed = (group: string, digest: string): boolean => keptTrimmedByGroup.get(group)?.has(digest) ?? false
   const registerKeptTrimmed = (group: string, digest: string): boolean => {
@@ -368,12 +342,12 @@ export async function reconcileInstructionContext(
     else groupScopes.push(scope)
   }
   for (const [group, groupScopes] of scopesByGroup) {
+    const groupFileSystem = group === USER_GLOBAL_DIRECTORY ? fileSystem : projectFileSystem
     const probedScopes: string[] = []
     for (const scope of groupScopes) {
-      const excluded = options.excludedBaselineScopes !== undefined
+      if (options.excludedBaselineScopes !== undefined
         && baselineScopes.has(scope)
-        && options.excludedBaselineScopes.has(scope)
-      if (excluded || leftHomeFile(scope)) {
+        && options.excludedBaselineScopes.has(scope)) {
         const previous = effective.get(scope)
         if (previous === undefined || previous.action === 'remove') versions.delete(scope)
         else pushRemoval(scope, previous.path)
@@ -396,14 +370,13 @@ export async function reconcileInstructionContext(
       // Project aliases must not publish content withheld by a failed group,
       // including candidates whose paths were never reached before the failure.
       for (const scope of probedScopes) {
-        seenFiles.add(instructionFileKey(scopeInstructionFile(scope, projectRoot, resolved).absolutePath, sourceOf(scope).host))
+        seenAbsolutePaths.add(scopeInstructionFile(scope, projectRoot, resolved).absolutePath)
       }
       keptTrimmedByGroup.delete(group)
     }
     for (const scope of probedScopes) {
       const previous = effective.get(scope)
-      const source = sourceOf(scope)
-      const probe = await probeScopeInstruction(scope, projectRoot, resolved, source.fileSystem, options.signal)
+      const probe = await probeScopeInstruction(scope, projectRoot, resolved, groupFileSystem, options.signal)
       if (probe.kind === 'unavailable') {
         rollbackGroup()
         break
@@ -414,9 +387,8 @@ export async function reconcileInstructionContext(
         continue
       }
       const { file: probedFile } = probe
-      const fileKey = instructionFileKey(probedFile.absolutePath, source.host)
-      if (seenFiles.has(fileKey)) continue
-      seenFiles.add(fileKey)
+      if (seenAbsolutePaths.has(probedFile.absolutePath)) continue
+      seenAbsolutePaths.add(probedFile.absolutePath)
       const cached = versions.get(scope)
       const metadataUnchanged = cached !== undefined
         && cached.path === probedFile.displayPath
@@ -438,7 +410,7 @@ export async function reconcileInstructionContext(
           && hasKeptTrimmed(group, cached.trimmedDigest)) continue
       }
 
-      const file = await readScopeInstruction(probedFile, resolved.maxSourceBytes, source.fileSystem, options.signal)
+      const file = await readScopeInstruction(probedFile, resolved.maxSourceBytes, groupFileSystem, options.signal)
       if (file === undefined) {
         rollbackGroup()
         break
@@ -478,7 +450,7 @@ export async function reconcileInstructionContext(
     }
   }
   if (items.length === 0) return undefined
-  const rendered = renderInstructionChanges(items, resolved.maxBytes, options.hosts)
+  const rendered = renderInstructionChanges(items, resolved.maxBytes)
   // When no transition survived rendering (tiny budgets render notice-only
   // text), emit nothing and commit nothing — the uncommitted versions make the
   // next pass retry instead of spamming notice-only contexts.

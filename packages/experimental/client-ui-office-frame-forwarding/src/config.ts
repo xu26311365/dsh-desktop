@@ -40,11 +40,7 @@ export interface Config {
   zoomSettleMs: number
   /** Consecutive texture-credit timeouts before requesting a visibility reset to reclaim idle surfaces. */
   creditRetryLimit: number
-  /**
-   * Kit's editor output limit: maximum RGBA bytes in one painted frame and in one page preview, and total bytes
-   * retained in the document's page-preview cache. The Client shrinks overscan margins to keep each frame within it,
-   * then lowers render DPR when the visible area alone exceeds it.
-   */
+  /** Maximum RGBA bytes in one page preview and total bytes retained in the document's page-preview cache. */
   maxPagePreviewBytes: number
   /**
    * Native GPU rendering backend: `ganesh` selects Skia Ganesh and `graphite` selects Skia Graphite through WebGPU.

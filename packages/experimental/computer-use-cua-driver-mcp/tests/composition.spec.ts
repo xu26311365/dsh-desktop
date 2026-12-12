@@ -80,22 +80,19 @@ async function load(mode?: string): Promise<{ ctx: Context; root: string; model:
     ['@fixture/model', { inject: ['llm'], apply(ctx: Context) { ctx.effect(() => ctx.llm.registerAdapter(['fixture'], model)) } }],
     ['@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp', Provider],
   ])
-  const configFor = (name: string): Record<string, unknown> => {
-    if (name === '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp') {
-      return {
-        command: process.execPath,
-        args: [fixture, root, ...(mode === undefined ? [] : [mode])],
-        reconnect: { initialDelayMs: 20, maxDelayMs: 40, maxAttempts: 2 },
-      }
-    }
-    if (name === '@deepseek-ai/dsh-attachment-local') return { dshHome: root }
-    return {}
-  }
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, JSON.stringify([...modules.keys()].map(name => ({
     id: name === '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp' ? 'computer-use-driver' : undefined,
     name,
-    config: configFor(name),
+    config: name === '@deepseek-ai/dsh-experimental-computer-use-cua-driver-mcp'
+      ? {
+        command: process.execPath,
+        args: [fixture, root, ...(mode === undefined ? [] : [mode])],
+        reconnect: { initialDelayMs: 20, maxDelayMs: 40, maxAttempts: 2 },
+      }
+      : name === '@deepseek-ai/dsh-attachment-local'
+        ? { dshHome: root }
+        : name === '@deepseek-ai/dsh-agent-loop' ? { agents: [] } : {},
   }))))
   const ctx = new Context()
   contexts.push(ctx)

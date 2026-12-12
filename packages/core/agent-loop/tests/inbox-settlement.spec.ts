@@ -11,8 +11,15 @@ import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
-import { createDetachedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createUnpublishedSession, MemorySessionDataService } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
+
+/** An isolated child of `ctx` whose Memory-backed `sessionData` serves unpublished fixtures; `ctx`'s own provider is untouched. */
+async function memoryFixtureContext(ctx: Context): Promise<Context> {
+  const fixtureCtx = ctx.isolate('sessionData')
+  await fixtureCtx.plugin(MemorySessionDataService)
+  return fixtureCtx
+}
 
 function message(text: string) {
   return createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
@@ -29,7 +36,7 @@ async function harness(adapter = new MockAdapter([textResponse('done')])) {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, { agents: [] })
   ctx.llm.registerAdapter(['mock'], adapter)
   const agent = await ctx.agentLoop.create(brandString<SessionId>('settlement'), { provider: 'mock', model: 'mock' })
   return { ctx, agent }
@@ -83,14 +90,14 @@ describe('inbox settlement over the loop', () => {
     const { ctx } = await harness()
     const claimed = message('claimed by the parent')
     const queued = message('still queued in the parent')
-    const parent = await createDetachedSession(ctx, { id: brandString<SessionId>('fork-parent') })
+    const parent = await createUnpublishedSession(await memoryFixtureContext(ctx), { id: brandString<SessionId>('fork-parent') })
     parent.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [claimed, queued] })
     parent.append('turn/start', { turn: 1 })
     parent.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] })
     // A cold read of the stored parent closes its open turn as interrupted inside the inherited prefix.
     const stored = parent.snapshotEvents()
     const repaired = [...stored, ...interruptedTurnClosers(stored)]
-    const handle = await ctx.agents.create({
+    const handle = await ctx.agentLoop.createAgent(ctx, {
       sessionId: brandString<SessionId>('fork-child'),
       seed: buildForkSeed(repaired, SessionSeq(repaired.length - 1)),
       inheritedEventCount: SessionLogOffset(repaired.length),

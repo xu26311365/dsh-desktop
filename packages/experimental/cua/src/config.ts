@@ -5,8 +5,8 @@ import { PtcToolRegistry, type Config as PtcToolRegistryConfig } from '@deepseek
 
 /** Resource bounds for the dedicated CUA program runtime and its nested tool calls. */
 export interface CuaStandaloneRunCodeConfig {
-  /** Node limits and launch settings; setting executionMode, scriptPersistence, or disableNodeApi is rejected. */
-  runtime: Omit<NodeRuntimeConfig, 'executionMode' | 'scriptPersistence' | 'disableNodeApi'>
+  /** Node limits and launch settings; setting executionMode or scriptPersistence is rejected. */
+  runtime: Omit<NodeRuntimeConfig, 'executionMode' | 'scriptPersistence'>
   /** Timeout-scaled tool-call allowance and maximum concurrent subcalls. */
   executor: PtcToolRegistryConfig
 }
@@ -15,7 +15,6 @@ const runtimeFields: Record<string, Schema> = {
   ...NodePtcRuntime.Config.dict,
   executionMode: Schema.never().hidden(),
   scriptPersistence: Schema.never().hidden(),
-  disableNodeApi: Schema.never().hidden(),
 }
 
 /** Validate CUA program limits with the shared Node runtime and PTC registry defaults. */
@@ -43,7 +42,6 @@ export const CuaConfigFields = {
   blockSystemInput: Schema.boolean(),
   requireSystemInputApproval: Schema.boolean().default(true),
   agentPreset: Schema.union([Schema.string().min(1), Schema.const(false)]).default('ptc'),
-  offerSkill: Schema.boolean().default(false),
   standaloneRunCode: CuaStandaloneRunCodeConfig.default({}),
   screenshotTarget: Schema.union([CuaScreenshotTargetConfig, Schema.const(undefined)]),
   allowedApps: Schema.array(Schema.object({

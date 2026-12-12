@@ -454,11 +454,9 @@ describe('catalog routes with per-model configuration', () => {
     expect(catalogProvider('azure-openai-responses')).toBeUndefined()
   })
 
-  it('refuses an uncataloged model on the mixed Azure route and names a custom model API', () => {
+  it('requires a protocol for an uncataloged model on the mixed Azure route', () => {
     expect(() => resolveProfiles({ azure: { models: [{ id: 'private-deployment' }] } }))
-      .toThrow('llm-pi-ai: provider "azure" cannot serve model "private-deployment"; the installed catalog does not '
-        + 'list it, and this provider\'s models use more than one API protocol, so its protocol cannot be inferred; '
-        + 'add the model through a custom model API instead')
+      .toThrow(/needs an api/)
   })
 
   it.each(['azure-openai-responses', 'openai-completions'])(

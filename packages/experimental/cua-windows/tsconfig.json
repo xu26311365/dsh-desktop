@@ -15,9 +15,6 @@
       "path": "../cua/tsconfig.host.json"
     },
     {
-      "path": "../../llm/llm"
-    },
-    {
       "path": "../../subprocess/subprocess"
     },
     {

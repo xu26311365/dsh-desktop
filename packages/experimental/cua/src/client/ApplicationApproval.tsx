@@ -28,11 +28,8 @@ export type ApplicationApprovalProps = PropsRuntime<'conversation.composer'> & P
  * @returns Fixed actions with the provider's original answer labels.
  */
 export function ApplicationApproval({ matched: { pending, item, intent }, resolveText, renderFactorySlot, t }: ApplicationApprovalProps) {
-  const remember = intent.remember
+  const always = intent.always
   const answer = (label: string) => pending.answer({ answers: [{ id: item.id, selected: [label] }] })
-  let allowLabel: string | undefined
-  if (intent.display === undefined) allowLabel = intent.approve
-  else if (intent.display.approve !== undefined) allowLabel = resolveText(intent.display.approve)
   return renderFactorySlot('conversation.approval.card', {
     requestKey: pending.key,
     ...(item.id === 'cua-app-access' ? { warning: { label: t('approvalRisks'), title: t('approvalRiskTitle'), detail: t('approvalRiskNotice') } } : {}),
@@ -41,12 +38,10 @@ export function ApplicationApproval({ matched: { pending, item, intent }, resolv
       description: intent.display?.detail === undefined ? item.detail : resolveText(intent.display.detail),
     }),
     ...(intent.subject === undefined ? {} : { subject: intent.subject }),
-    ...(allowLabel === undefined ? {} : { allowLabel }),
+    allowLabel: intent.display?.approve === undefined ? intent.approve : resolveText(intent.display.approve),
     canAnswer: () => pending.snapshot().channel !== 'none' && !pending.snapshot().closed,
     onAllow: () => answer(intent.approve),
     onReject: () => answer(intent.reject),
-    ...(remember === undefined ? {} : {
-      remember: { onAllow: () => answer(remember.approve), onReject: () => answer(remember.reject) },
-    }),
+    ...(always === undefined ? {} : { onAlways: () => answer(always) }),
   })
 }

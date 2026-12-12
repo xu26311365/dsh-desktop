@@ -23,7 +23,6 @@ const HOST_RUNTIME_OPERATIONS = [
 export class HostInspectorRealm implements InspectorRealm {
   readonly descriptor: InspectorRealmDescriptor
   readonly context: InspectorRealm['context'] = { kind: 'native' }
-  private readonly pausedSessions = new Set<HostInspectorSession>()
   readonly capabilities: InspectorRealm['capabilities'] = {
     runtime: HOST_RUNTIME_OPERATIONS,
     console: ['events', 'exceptions', 'clear'],
@@ -41,21 +40,9 @@ export class HostInspectorRealm implements InspectorRealm {
     }
   }
 
-  /**
-   * Report whether a DevTools connection holds the Host main thread at a breakpoint.
-   * @returns Whether any open session last received `Debugger.paused`.
-   */
-  paused(): boolean {
-    return this.pausedSessions.size > 0
-  }
-
   /** Open a native Host inspector session for one DevTools connection. */
   openSession(): InspectorRealmSession {
     const target = new HostInspectorSession(this.label)
-    const unsubscribePause = target.subscribe((message) => {
-      if (message.method === 'Debugger.paused') this.pausedSessions.add(target)
-      else if (message.method === 'Debugger.resumed') this.pausedSessions.delete(target)
-    })
     const runtime = new HostRuntimeBackend(target)
     const console = new HostConsoleBackend(target, runtime)
     const sources = new HostSourceBackend(target)
@@ -69,8 +56,6 @@ export class HostInspectorRealm implements InspectorRealm {
       debugger: { state: 'supported', backend: debug },
       nativeDomains: { state: 'supported', backend: target },
       close: () => {
-        unsubscribePause()
-        this.pausedSessions.delete(target)
         sources.close()
         debug.close()
         console.close()

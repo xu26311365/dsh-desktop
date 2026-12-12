@@ -64,9 +64,7 @@ export class SessionControlController {
   ): Readonly<Record<SessionId, SessionProjectionBaseline>> {
     const blocks = Object.create(null) as Record<SessionId, SessionProjectionBaseline>
     for (const session of sessions) {
-      const snapshot = this.ctx.sessionProjections.getProjections(session)
-      // A unit stopped by a failed transition fails the baseline as its own fold did.
-      if ('error' in snapshot) throw snapshot.error
+      const snapshot = this.ctx.sessionProjections.snapshot(session)
       blocks[session.id] = {
         asOfSeq: snapshot.asOfSeq,
         // Every projection definition validates its value before snapshot publication.

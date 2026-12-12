@@ -146,7 +146,6 @@ const kit: Omit<QuestionComposerProps, 'matched'> = {
   },
   useStore: selector => selector(questionDraftStore.getSnapshot()),
   actions: questionDraftStore.actions,
-  appendToDraft: () => { throw new Error('plan review keeps no typed answers') },
   t: seatOver(zh, commonZh),
 }
 

@@ -1,14 +1,11 @@
 /**
  * The session header's agent-preset label.
  *
- * Read-only by construction: a session's composition is fixed once a turn
- * starts under its recorded preset, and a header is only worth reading after
- * that. Offering a control here would promise a switch the host refuses;
- * naming what the session runs is the honest affordance. The choice itself
- * lives on the new-session screen ({@link AgentPresetSeat}), or in the
- * composer of a started Session whose preset can still change
- * ({@link AgentPresetComposerSeat}); the label stays out while that chip
- * names the preset.
+ * Read-only by construction: a session's composition is fixed once its
+ * conversation starts, and a header is only worth reading after that. Offering
+ * a control here would promise a switch the host refuses; naming what the
+ * session runs is the honest affordance, and the choice itself lives on the
+ * new-session screen ({@link AgentPresetSeat}).
  */
 
 import { useEffect } from 'react'
@@ -41,16 +38,14 @@ export type AgentPresetLabelProps =
 /**
  * Render this session's agent-preset name beside its title.
  * @param props - composed slot props.
- * @returns the label, or null when the session records no preset or its composer still offers the choice.
+ * @returns the label, or null when the session records no preset.
  */
 export function AgentPresetLabel({
   sessionId, useSessions, useAgentPresets, load, t,
 }: AgentPresetLabelProps) {
   const preset = useSessions((state) => {
-    const values = state.byId[sessionId]?.projectionValues
-    if (typeof values?.agentPreset !== 'string') return undefined
-    // The composer chip names a started Session's preset while it can still change.
-    return values.sessionListMetadata?.blank === false && values.agentPresetSelectable === true ? undefined : values.agentPreset
+    const value = state.byId[sessionId]?.projectionValues?.agentPreset
+    return typeof value === 'string' ? value : undefined
   })
   const options = useAgentPresets(state => state.options)
 

@@ -48,7 +48,7 @@ async function harness(withTodoTool: boolean): Promise<Bench> {
     ctx,
     session,
     async tailProjections() {
-      return ctx.sessionProjections.getProjections(session)
+      return ctx.sessionProjections.snapshot(session)
     },
   }
 }

@@ -1,20 +1,14 @@
 /** Closed non-CDP Inspector query and result model. */
 
 import type { CordisRuntimeTree } from '../../../cordis/model.ts'
-import type { StallProfileSummary } from '../../../stalls.ts'
 
 /** Read the latest committed Cordis runtime tree. */
 export interface CordisTreeGetQuery {
   readonly op: 'cordis-tree/get'
 }
 
-/** List metadata for retained Host stall captures. */
-export interface StallProfilesListQuery {
-  readonly op: 'stall-profiles/list'
-}
-
 /** Query operations accepted by the Inspector Worker. */
-export type InspectorQuery = CordisTreeGetQuery | StallProfilesListQuery
+export type InspectorQuery = CordisTreeGetQuery
 
 /** Result of reading the latest committed Cordis runtime tree. */
 export interface CordisTreeGetResult {
@@ -22,14 +16,8 @@ export interface CordisTreeGetResult {
   readonly tree: CordisRuntimeTree
 }
 
-/** Metadata-only result for retained Host stalls. */
-export interface StallProfilesListResult {
-  readonly op: 'stall-profiles/list'
-  readonly profiles: readonly StallProfileSummary[]
-}
-
 /** Results correlated to {@link InspectorQuery} by `op`. */
-export type InspectorQueryResult = CordisTreeGetResult | StallProfilesListResult
+export type InspectorQueryResult = CordisTreeGetResult
 
 /** Result member corresponding to one query member. */
 export type InspectorQueryResultFor<Query extends InspectorQuery> = Extract<InspectorQueryResult, { op: Query['op'] }>

@@ -28,9 +28,6 @@
     },
     {
       "path": "../session-persistence"
-    },
-    {
-      "path": "../session-projection-cache"
     }
   ]
 }

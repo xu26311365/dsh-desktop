@@ -7,9 +7,7 @@ using DeepSeek.Cua.Protocol;
 
 namespace DeepSeek.Cua.Windows;
 
-/// <summary>A retained element of a snapshot. <c>ObservedCenter</c> is the center of its bounding rectangle in the
-/// physical pixels of its window when the snapshot was read, or null when it had no bounds.</summary>
-internal sealed record ElementReference(AutomationElement Element, WindowState Window, (double X, double Y)? ObservedCenter);
+internal sealed record ElementReference(AutomationElement Element, WindowState Window);
 internal sealed record Snapshot(string Id, nint Scope, WindowState[] Windows, IReadOnlyDictionary<string, ElementReference> Elements);
 
 internal static class Accessibility
@@ -58,9 +56,7 @@ internal static class Accessibility
         var traversal = new AccessibilityTraversal<AutomationElement>(source, maximumElements, maximumDepth, includeMenus, details, Add,
             (runtimeId, element, row) =>
             {
-                (double X, double Y)? center = Property(element, AutomationElement.BoundingRectangleProperty) is System.Windows.Rect { IsEmpty: false } bounds
-                    ? (bounds.X + bounds.Width / 2 - geometry.Pixels.Left, bounds.Y + bounds.Height / 2 - geometry.Pixels.Top) : null;
-                elements.Add(runtimeId, new(element, target, center));
+                elements.Add(runtimeId, new(element, target));
                 if (eventRows.ContainsKey(runtimeId)) eventRows[runtimeId] = row[2..];
             });
         try

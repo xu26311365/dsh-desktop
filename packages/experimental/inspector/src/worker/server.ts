@@ -1,7 +1,7 @@
 /** Inspector Worker assembly over one Host source port and one loopback endpoint. */
 
 import type { MessagePort } from 'node:worker_threads'
-import type { InspectorStallConfig, InspectorWorkerBoot } from '../shared/bridge/messages/control.ts'
+import type { InspectorWorkerBoot } from '../shared/bridge/messages/control.ts'
 import type { WorkerToSourceFrame } from '../shared/bridge/messages/observation.ts'
 import { createCordisRuntimeTreeReader } from '../shared/cordis/reader.ts'
 import { NetworkDomain } from './cdp/domains/network/session.ts'
@@ -14,18 +14,11 @@ import { InspectorEndpoint, type InspectorEndpointInfo } from './bridge/endpoint
 import { InspectorQueryRouter } from './inspection/query-router.ts'
 import { InspectorRealmRegistry } from './inspection/realm-store.ts'
 import { HostInspectorRealm } from './realms/host/index.ts'
-import { StallCapture } from './inspection/stall-capture.ts'
-import { StallProfiler } from './inspection/stall-profiler.ts'
 import { InspectorSourceRegistry, type SourceConnection } from './bridge/hub.ts'
 
 /** Live Worker runtime. */
 export interface InspectorWorkerRuntime {
   readonly endpoint: InspectorEndpointInfo
-  /**
-   * Replace the stall limits without waiting for the profiler; `null` stops stall profiling and drops its captures.
-   * @param stall - Validated stall limits.
-   */
-  configureStalls(stall: InspectorStallConfig | null): void
   close(): Promise<void>
 }
 
@@ -56,15 +49,10 @@ export async function startInspectorWorker(boot: InspectorWorkerBoot<MessagePort
     boot.config.maxClientSourceBytes,
     boot.config.maxSourceFrameBytes,
   )
-  const hostRealm = new HostInspectorRealm('Host')
-  const realms = new InspectorRealmRegistry(hostRealm, clientRuntime, clientSources)
+  const realms = new InspectorRealmRegistry(new HostInspectorRealm('Host'), clientRuntime, clientSources)
   const cordisDom = new CordisDomBackend(cordisTrees)
   const cordisReader = createCordisRuntimeTreeReader(() => cordisTrees.readTree())
-  // The query router and the stall feed call each other only after both exist.
-  const queries = new InspectorQueryRouter(cordisReader, boot.config.maxSourceFrameBytes, () => stalls.retained())
-  const stalls = new StallCapture(config => StallProfiler.start(
-    config, boot.stallHeartbeat, () => hostRealm.paused(), () => { queries.publishStalls() },
-  ))
+  const queries = new InspectorQueryRouter(cordisReader, boot.config.maxSourceFrameBytes)
   const unsubscribeQueries = sources.subscribeEvents((event) => {
     if (event.type === 'closed') queries.disconnect(event.source)
   })
@@ -89,7 +77,6 @@ export async function startInspectorWorker(boot: InspectorWorkerBoot<MessagePort
   })
   boot.hostSourcePort.start()
 
-  await stalls.configure(boot.config.stall)
   const endpointOwner = new InspectorEndpoint(
     boot.config,
     sources,
@@ -98,22 +85,14 @@ export async function startInspectorWorker(boot: InspectorWorkerBoot<MessagePort
     cordisDom,
     cordisReader,
     queries,
-    stalls,
   )
-  const endpoint = await endpointOwner.start().catch((error: unknown) => {
-    stalls.close()
-    throw error
-  })
+  const endpoint = await endpointOwner.start()
   let closed: Promise<void> | undefined
   return {
     endpoint,
-    configureStalls(stall): void {
-      void stalls.configure(stall)
-    },
     close(): Promise<void> {
       closed ??= (async () => {
         await endpointOwner.close()
-        stalls.close()
         network.close()
         networkStore.dispose()
         cordisDom.close()

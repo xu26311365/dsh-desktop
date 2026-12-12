@@ -1,10 +1,9 @@
 /** Explicit adapter for Host-only native CDP methods during realm migration. */
 
 import { respondToCdpRequest, type CdpRequest, type CdpTransport } from '../protocol.ts'
-import type { NativeDomainBackend, NativeProtocolNotification } from '../../../shared/cdp/realm.ts'
-import { STALL_ROTATION_TITLE_PREFIX } from '../../inspection/stall-profiler.ts'
+import type { NativeDomainBackend } from '../../../shared/cdp/realm.ts'
 
-/** Forwards one explicit Host-native domain through a transport-neutral Node session; stall-profiler rotations are withheld. */
+/** Forwards one explicit Host-native domain through a transport-neutral Node session. */
 export class HostNativeDomainSession {
   private readonly unsubscribe: () => void
 
@@ -15,8 +14,7 @@ export class HostNativeDomainSession {
     this.unsubscribe = target.subscribe((message) => {
       if (!this.owns(message.method)
         || message.method === 'Runtime.consoleAPICalled'
-        || message.method === 'Runtime.exceptionThrown'
-        || isStallRotation(message)) return
+        || message.method === 'Runtime.exceptionThrown') return
       if (message.method === 'Runtime.executionContextCreated') {
         const context = message.params?.context
         if (typeof context !== 'object' || context === null || !('auxData' in context)) return
@@ -55,9 +53,3 @@ export class HostNativeDomainSession {
 }
 
 const NATIVE_DOMAINS = new Set(['Runtime', 'Profiler', 'HeapProfiler', 'Schema'])
-
-function isStallRotation(message: NativeProtocolNotification): boolean {
-  if (message.method !== 'Profiler.consoleProfileStarted' && message.method !== 'Profiler.consoleProfileFinished') return false
-  const title = message.params?.title
-  return typeof title === 'string' && title.startsWith(STALL_ROTATION_TITLE_PREFIX)
-}

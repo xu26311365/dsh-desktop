@@ -80,15 +80,6 @@
     },
     {
       "path": "../../boot/config-editor"
-    },
-    {
-      "path": "../../skill/skill"
-    },
-    {
-      "path": "../../subagent/subagent"
-    },
-    {
-      "path": "../../core/session"
     }
   ],
   "exclude": [

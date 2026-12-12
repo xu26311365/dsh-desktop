@@ -1,13 +1,12 @@
 /** Anonymous one-use credential exchange; application RPC remains authenticated. */
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import type { IssueRemoteCookie } from './remote-sessions.ts'
+import type { ConnectionTrustRequest } from '@deepseek-ai/dsh-client-connection'
 
 interface LoginRoute {
   readonly root: string
   readonly available: boolean
   readonly consume: (token: string) => boolean
-  readonly issueCookie: IssueRemoteCookie
-  readonly onIssueFailed: (error: unknown) => void
+  readonly issueCookie: (request: ConnectionTrustRequest) => string | undefined
   readonly signal: AbortSignal
 }
 
@@ -38,7 +37,6 @@ export function isQrLogin(url: URL): boolean {
  */
 export async function handleLogin(route: LoginRoute, request: IncomingMessage, response: ServerResponse): Promise<void> {
   const root = new URL(route.root)
-  const disconnected = () => route.signal.aborted || response.destroyed
   if (new URL(`${root.protocol}//${request.headers.host}`).host !== root.host) {
     response.writeHead(403, HEADERS)
     response.end()
@@ -83,7 +81,7 @@ export async function handleLogin(route: LoginRoute, request: IncomingMessage, r
     }
     return
   }
-  if (disconnected()) return
+  if (route.signal.aborted || response.destroyed) return
   const token = Buffer.concat(chunks).toString('utf8')
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
     response.writeHead(400, HEADERS)
@@ -95,18 +93,7 @@ export async function handleLogin(route: LoginRoute, request: IncomingMessage, r
     response.end(JSON.stringify({ code: 'invalid-or-expired' }))
     return
   }
-  let cookie: string | undefined
-  try {
-    cookie = await route.issueCookie(request)
-  } catch (error) {
-    route.onIssueFailed(error)
-    if (!disconnected()) {
-      response.writeHead(503, HEADERS)
-      response.end()
-    }
-    return
-  }
-  if (disconnected()) return
+  const cookie = route.issueCookie(request)
   if (cookie === undefined) {
     response.writeHead(403, HEADERS)
     response.end()

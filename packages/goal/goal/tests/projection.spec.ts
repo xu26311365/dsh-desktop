@@ -74,8 +74,8 @@ async function harness(withGoal: boolean): Promise<Bench> {
     ctx,
     session,
     agent,
-    tailValues: () => ctx.sessionProjections.getProjections(session).values,
-    tailAsOfSeq: () => ctx.sessionProjections.getProjections(session).asOfSeq,
+    tailValues: () => ctx.sessionProjections.snapshot(session).values,
+    tailAsOfSeq: () => ctx.sessionProjections.snapshot(session).asOfSeq,
   }
 }
 

@@ -33,7 +33,6 @@ function card(state: ForgePanelState | null) {
       retry={retry}
       withdraw={withdraw}
       request={request}
-      prefixChoice={{ get: () => true, set: () => {} }}
       restore={restore}
       leave={leave}
       t={t}

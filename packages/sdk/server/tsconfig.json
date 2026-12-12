@@ -72,9 +72,6 @@
       "path": "../../mcp/mcp-manager"
     },
     {
-      "path": "../../preset/agent-preset-registry"
-    },
-    {
       "path": "../../util/timeout"
     }
   ]

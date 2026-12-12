@@ -210,11 +210,6 @@ export type ChangesViewProps = Omit<ChangesTabProps, TabOnlyProps> & {
   readonly source: ChangesSource
   /** The view plugins see, or null on the review page, where plugin slots and annotations do not show. */
   readonly target: ChangesTarget | null
-  /**
-   * Whether the toolbar offers refresh. A surface whose own refresh reads the view again, through the tab's refresh
-   * command, leaves it out.
-   */
-  readonly toolbarRefresh?: boolean | undefined
   /** The panel facts while known, and whether their stream ended. */
   readonly snapshot: { readonly state: ChangesPanelState | null; readonly disconnected: boolean } | undefined
   /** Plugin annotations of the view, or undefined before any. */
@@ -223,8 +218,6 @@ export type ChangesViewProps = Omit<ChangesTabProps, TabOnlyProps> & {
   readonly openFile: ((path: string) => void) | undefined
   /** Copy of the quote actions where they quote somewhere other than the Session's input. */
   readonly quoteCopy?: QuoteCopy | undefined
-  /** Browser queue identity where it differs from the view's state identity, as for a review resource tab. */
-  readonly reviewQueueId?: string | undefined
   /**
    * What the status control of a change request's view needs; undefined where the surroundings show the status, as on
    * the review page, and the view then has no such control.
@@ -725,9 +718,7 @@ export function ChangesTab({
  * @returns the view body.
  */
 export function ChangesView({
-  tab, source, target: viewTarget, toolbarRefresh = true, snapshot, annotations: viewAnnotations, openFile, quoteCopy, reviewQueueId,
-  status, useStore,
-  actions, reconnect,
+  tab, source, target: viewTarget, snapshot, annotations: viewAnnotations, openFile, quoteCopy, status, useStore, actions, reconnect,
   localDiff,
   localWrite, diffBases, localText,
   localCommits, changeRequestDiff, changeRequestText, changeRequestCommits, changeRequestReview, changeRequestReviewWrite, viewedFiles,
@@ -738,7 +729,7 @@ export function ChangesView({
   const state = snapshot?.state ?? null
   const entry = source.kind === 'change' ? state?.changeRequests.find(item => item.url === source.url) : undefined
   const { t, host: hostCopy } = useForgeCopy(translate, source.kind === 'change' ? source.url : null, entry?.forge ?? null)
-  const queue = reviewQueue(reviewQueueId === undefined ? tab : { id: reviewQueueId, signal: tab.signal })
+  const queue = reviewQueue(tab)
   useSyncExternalStore(queue.subscribe, queue.getStatus)
   const reviewState = queue.getSnapshot()
   const [reviewOpen, setReviewOpen] = useState(false)
@@ -1740,13 +1731,11 @@ export function ChangesView({
             <span className={clsx(css.totals, css.foldViews)}><Counts file={{ additions, deletions, binary: false }} t={t} /></span>
           )}
           <span className={css.tools}>
-            {toolbarRefresh && (
-              <Tooltip label={t('diff.refresh')} side="bottom" delayMs={500}>
-                <button type="button" className={clsx(css.tool, css.foldRefresh)} aria-label={t('diff.refresh')} onClick={refresh}>
-                  <RefreshGlyph busy={rereading} size={16} />
-                </button>
-              </Tooltip>
-            )}
+            <Tooltip label={t('diff.refresh')} side="bottom" delayMs={500}>
+              <button type="button" className={clsx(css.tool, css.foldRefresh)} aria-label={t('diff.refresh')} onClick={refresh}>
+                <RefreshGlyph busy={rereading} size={16} />
+              </button>
+            </Tooltip>
             <Tooltip label={expansionLabel} side="bottom" delayMs={500}>
               <button type="button" className={clsx(css.tool, css.foldViews)} data-expanded={anyExpanded ? '' : undefined} aria-label={expansionLabel}
                 disabled={files.length === 0} onClick={toggleExpansion}>
@@ -1776,7 +1765,7 @@ export function ChangesView({
             </span>
             <ViewOptionsMenu visible={tab.visible} options={{
               anyExpanded, hasFiles: files.length > 0, toggleExpansion, split, toggleSplit, wrap, toggleWrap,
-              hideTests: allFiles.length > 0 ? hideTests : undefined, toggleTests, refresh: toolbarRefresh ? refresh : undefined,
+              hideTests: allFiles.length > 0 ? hideTests : undefined, toggleTests, refresh,
               lenses: allFiles.length > 0 && activeLens === null ? lensChoices : [], chooseLens,
               plugins: close => target === null ? null : renderSlot('forge.changes.toolbar', { target, form: 'menu', close }),
             }} t={t} />

@@ -20,7 +20,6 @@ export function RemoteConnectionSection(props: RemoteConnectionSectionProps) {
   const available = useRemoteConnection(state => state.deployment?.availability === 'available')
   const loading = useRemoteConnection(state => state.phase === 'loading' && state.deployment === null)
   if (loading) return <section className={css.section} aria-label={t('title')}>
-    <AccessAddressCard {...props} />
     {pairingAvailable && <PairingRequests {...props} />}
     <div className={css.loading} role="status" aria-label={t('loading')}><StateDot state="ongoing" size={20} /></div>
   </section>
@@ -101,8 +100,7 @@ function AccessAddressCard({ t, useRemoteConnection, useLoginLink, copyLink, rel
   const deployment = useRemoteConnection(state => state.deployment)
   const error = useRemoteConnection(state => state.error)
   const link = useLoginLink(state => state)
-  const confirmed = deployment !== null && link.phase !== 'unverified' && link.phase !== 'loading'
-  const credentialUrl = confirmed && deployment.loginUrlAllowed ? link.url : null
+  const credentialUrl = deployment?.loginUrlAllowed ? link.url : null
   const http = deployment?.url.startsWith('http:') === true
   return <section className={css.card} aria-label={t('addressTitle')}>
     <header className={css.header}>
@@ -112,14 +110,14 @@ function AccessAddressCard({ t, useRemoteConnection, useLoginLink, copyLink, rel
       <p className={css.error} role="alert">{t(error)}</p>
       <div className={css.actions}><Button variant="outline" size="sm" onClick={reload}>{t('retry')}</Button></div>
     </>}
-    <div className={css.linkRow}>
+    {deployment !== null && <div className={css.linkRow}>
       <div className={css.linkPreview}>
-        <code className={css.linkUrl}>{confirmed ? credentialUrl ?? deployment.url : link.pageOrigin}</code>
+        <code className={css.linkUrl}>{credentialUrl ?? deployment.url}</code>
       </div>
-      <Button variant="outline" size="sm" disabled={!confirmed || link.phase === 'copying'} onClick={copyLink}>
+      <Button variant="outline" size="sm" disabled={link.phase === 'copying'} onClick={copyLink}>
         {t('copyLink')}
       </Button>
-    </div>
+    </div>}
     {credentialUrl !== null && link.copied && <CredentialWarning t={t} http={http} method="link" />}
   </section>
 }

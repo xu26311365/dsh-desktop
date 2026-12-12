@@ -5,11 +5,11 @@
 
 import type { SessionProjectionSummaryExcluded } from '@deepseek-ai/dsh-session-projection/types'
 
-/** The non-local execution host a Session's following tool calls target, and the directory they run in there. */
-export interface WorkingDirectoryHost {
-  /** Handle of the execution host. */
+/** The non-local tool environment a Session's following tool calls target, and the directory they run in there. */
+export interface WorkingDirectoryEnvironment {
+  /** Handle of the execution environment. */
   readonly id: string
-  /** Absolute directory on that host. */
+  /** Absolute directory in that environment. */
   readonly cwd: string
 }
 
@@ -18,9 +18,9 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
     /** Recorded directory of the Session for observations, or null when none is recorded. */
     workingDirectory: string | null
     /**
-     * Execution host the Session's last `workspace-root/change` selected, or null while its tool calls run on the
-     * local host. Only an open Session carries it; a Session list row does not.
+     * Tool environment the Session's last `workspace-root/change` selected, or null while its tool calls run in the
+     * local environment. Only an open Session carries it; a Session list row does not.
      */
-    workingDirectoryHost: SessionProjectionSummaryExcluded<WorkingDirectoryHost> | null
+    workingDirectoryEnvironment: SessionProjectionSummaryExcluded<WorkingDirectoryEnvironment> | null
   }
 }

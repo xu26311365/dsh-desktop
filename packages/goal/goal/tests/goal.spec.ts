@@ -18,10 +18,7 @@ import GoalService, {
   foldGoal,
 } from '@deepseek-ai/dsh-goal'
 import type { GoalChangeMeta, GoalRef, GoalSnapshotChangeMeta } from '@deepseek-ai/dsh-goal'
-import {
-  checkpointRowsOf, createDetachedSession, createLiveSession, createUnpublishedSession, MemorySessionDataService,
-  unsupportedModel, createInboxStub,
-} from '@deepseek-ai/dsh-agent-loop-testkit'
+import { createLiveSession, createUnpublishedSession, MemorySessionDataService, unsupportedModel, createInboxStub } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 
 /** A fresh Memory-backed provider owned by the calling test. */
@@ -317,17 +314,17 @@ describe('GoalService creation and replay', () => {
     await ctx.plugin(AgentRegistry)
     const fiber = await ctx.plugin(GoalService)
     const first = ctx.goals
-    const stub = stubAgentForSession(await createDetachedSession(ctx, { id: brandString<SessionId>('goal-hmr') }))
+    const stub = await stubAgent('goal-hmr')
     await ctx.agents.register(stub.agent)
     const goal = ctx.goals.create(stub.agent, { objective: 'survive service reload' })
-    const row = checkpointRowsOf(ctx, stub.session).goal
+    const row = ctx.sessionProjections.checkpoint(stub.session).goal
 
     await fiber.dispose()
     expect(ctx.get('goals')).toBeUndefined()
     stub.session.append('turn/start', { turn: 1 })
     // The released unit keeps its last row and folds no event after the unload.
-    expect(checkpointRowsOf(ctx, stub.session)).toHaveProperty('goal', row)
-    expect(checkpointRowsOf(ctx, await createDetachedSession(ctx, { id: brandString<SessionId>('goal-after-unload') }))).not.toHaveProperty('goal')
+    expect(ctx.sessionProjections.checkpoint(stub.session)).toHaveProperty('goal', row)
+    expect(ctx.sessionProjections.checkpoint(await createUnpublishedSession(await memoryFixtureContext(), { id: brandString<SessionId>('goal-after-unload') }))).not.toHaveProperty('goal')
     expect(() => first.get(stub.agent)).toThrow('cannot get required service "agents" in inactive context')
 
     await ctx.plugin(GoalService)

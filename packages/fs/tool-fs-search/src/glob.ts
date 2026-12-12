@@ -14,10 +14,10 @@ import { sep } from 'node:path'
 import { ToolArgsError, defineTool } from '@deepseek-ai/dsh-tools'
 import type { GenericCallView, SearchResultView, ToolResult } from '@deepseek-ai/dsh-tools'
 import type { SpillRef } from '@deepseek-ai/dsh-spill'
-import { classifySearchRun, runRipgrep, toWorkdirRelative, trySaveFormattedResult, withPartialDiagnostics } from './search-core.ts'
+import { runRipgrep, toWorkdirRelative, trySaveFormattedResult } from './search-core.ts'
 import { globSearchMeta, searchViewFromMeta } from './presentation.ts'
 import { acceptedDirectCallValue } from './direct-call.ts'
-import { createExecHostSearch } from './exec-host.ts'
+import { createEnvironmentSearch } from './environment.ts'
 
 /**
  * Default cap on paths retained inline by one `glob` call (the `globMaxResults`
@@ -59,14 +59,6 @@ export interface GlobToolCaps {
 export interface GlobInput {
   pattern: string
   path?: string
-}
-
-/** The canonical `glob` value a direct call produced, read back for over-cap staging. */
-interface GlobValue {
-  root: string
-  paths: string[]
-  /** Diagnostics of a partial search; absent when every path was searched. */
-  incomplete?: string
 }
 
 /**
@@ -318,7 +310,7 @@ export function presentGlobResult(_args: { pattern: string; path?: string }, res
  * @param caps - the deployment's resolved glob caps (plugin config after defaulting).
  */
 export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
-  const searchExecHost = createExecHostSearch(ctx)
+  const searchEnvironment = createEnvironmentSearch(ctx)
   const overCapDescription = caps.sampleOverCapGlobResults ? 'is sampled across top-level entries' : 'keeps the first paths'
   const tool = defineTool({
     name: 'glob',
@@ -340,7 +332,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
       path: { type: 'string', description: 'Directory to search in. Defaults to the session workspace; a relative path resolves against it.' },
     },
     timeoutMs: caps.timeoutMs,
-    host: 'bound',
+    environment: 'bound',
     // Path listing records no file observation; over-cap spilling runs in model-ordered post-execute.
     isConcurrencySafe: () => true,
     output: {
@@ -350,18 +342,9 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         properties: {
           root: { type: 'string', required: true },
           paths: { type: 'array', required: true, items: { type: 'string' } },
-          incomplete: {
-            type: 'string',
-            description: "Ripgrep's diagnostics for what it could not search, present only when part of the search "
-              + 'failed; the paths are everything ripgrep found in the paths it could search. Empty when ripgrep '
-              + 'printed no diagnostics.',
-          },
         },
       },
-      render: (_args, value) => [{
-        type: 'text',
-        text: withPartialDiagnostics(renderGlobPaths(value.paths, caps, value.root), value.incomplete),
-      }],
+      render: (_args, value) => [{ type: 'text', text: renderGlobPaths(value.paths, caps, value.root) }],
       presentationMeta: (_args, value) => {
         const page = globCardPage(value.paths, caps, value.root)
         return globSearchMeta({ items: page.items, truncated: page.truncated, seen: value.paths.length }, caps.maxMetaBytes)
@@ -370,10 +353,11 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
     async execute(args, exec) {
       const input = parseGlobArgs(args)
       const argv = buildGlobCommand(input)
-      const run = exec.host === undefined
+      const run = exec.environment === undefined
         ? await runRipgrep(ctx, exec, 'glob', argv, caps.rawOutputMaxBytes, caps.graceMs, caps.stderrMaxBytes)
-        : await searchExecHost(exec, exec.host, 'glob', argv, caps.rawOutputMaxBytes)
+        : await searchEnvironment(exec, exec.environment, 'glob', argv, caps.rawOutputMaxBytes)
       const root = input.path === undefined ? '.' : toWorkdirRelative(input.path, run.workdir)
+      if (run.noMatches) return { root, paths: [] }
 
       const all: string[] = []
       for (const line of run.stdout.split('\n')) {
@@ -381,9 +365,7 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
         const displayPath = toWorkdirRelative(line, run.workdir)
         all.push(displayPath)
       }
-      const outcome = classifySearchRun('glob', run, all.length)
-      if (outcome.error !== undefined) throw outcome.error
-      return { root, paths: all, ...outcome.incomplete !== undefined ? { incomplete: outcome.incomplete } : {} }
+      return { root, paths: all }
     },
     presentCall: presentGlobCall,
     presentResult: presentGlobResult,
@@ -392,17 +374,14 @@ export function applyGlobTool(ctx: Context, caps: GlobToolCaps): void {
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
-    const value = acceptedDirectCallValue(tool, exec, result, decision) as GlobValue | undefined
+    const value = acceptedDirectCallValue(tool, exec, result, decision) as { root: string; paths: string[] } | undefined
     if (value === undefined) return decision
     const paths = value.paths
     if (paths.length <= caps.maxResults) return decision
     const spillRef = await trySaveFormattedResult(ctx, exec, 'glob-results.txt', paths.join('\n'))
     return {
       kind: 'accept',
-      content: [{
-        type: 'text',
-        text: withPartialDiagnostics(renderGlobPaths(paths, caps, value.root, spillRef), value.incomplete),
-      }],
+      content: [{ type: 'text', text: renderGlobPaths(paths, caps, value.root, spillRef) }],
       ...decision.additionalContexts !== undefined ? { additionalContexts: decision.additionalContexts } : {},
     }
   })

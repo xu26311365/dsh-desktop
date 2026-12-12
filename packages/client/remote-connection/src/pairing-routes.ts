@@ -3,12 +3,11 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-connection'
+import type { ConnectionTrustRequest } from '@deepseek-ai/dsh-client-connection'
 import { normalizeBindAddress } from '@deepseek-ai/dsh-host-webserver'
 import { z } from 'zod'
 import type { PairingRequestId } from './pairing-types.ts'
 import type { PairingRequests } from './pairing-requests.ts'
-import { newBrowserIdentity } from './remote-auth.ts'
-import type { IssueRemoteCookie } from './remote-sessions.ts'
 
 const MAX_BODY_BYTES = 1024
 const ticketInput = z.object({ id: z.uuid(), secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict()
@@ -26,7 +25,7 @@ type BodyResult = { readonly status: 'body'; readonly text: string } | { readonl
  */
 export function registerPairingRoutes(
   ctx: Context, requests: PairingRequests, lifetime: AbortController,
-  issueCookie: IssueRemoteCookie,
+  issueCookie: (request: ConnectionTrustRequest) => string | undefined,
 ): () => Promise<void> {
   const pending = new Set<Promise<void>>()
   return ctx.effect(function* () {
@@ -50,11 +49,10 @@ export function registerPairingRoutes(
 
 async function handleRequest(
   ctx: Context, requests: PairingRequests, lifetime: AbortSignal,
-  issueCookie: IssueRemoteCookie,
+  issueCookie: (request: ConnectionTrustRequest) => string | undefined,
   operation: Operation, request: IncomingMessage, response: ServerResponse,
 ): Promise<void> {
-  const stopped = () => lifetime.aborted
-  if (stopped()) {
+  if (lifetime.aborted) {
     send(response, 503, { status: 'unavailable' })
     return
   }
@@ -76,7 +74,8 @@ async function handleRequest(
   try {
     const body = await readBody(request, AbortSignal.any([lifetime, disconnected.signal]))
     if (response.destroyed) return
-    if (stopped() || body.status === 'unavailable') {
+    // oxlint-disable-next-line typescript/no-unnecessary-condition -- disposal can abort while the body is awaited
+    if (lifetime.aborted || body.status === 'unavailable') {
       send(response, 503, { status: 'unavailable' })
       return
     }
@@ -103,21 +102,17 @@ async function handleRequest(
     if (operation === 'request') {
       const ticket = requests.create(authority, remoteAddress === undefined ? null : normalizeBindAddress(remoteAddress), {
         id: input.data.id as PairingRequestId, secret: input.data.secret,
-      }, newBrowserIdentity(request, ctx.webServer.protocol === 'https:'))
+      })
       if (ticket === undefined) send(response, 429, { status: 'busy' })
       else send(response, 200, ticket)
       return
     }
-    const result = await requests.poll(input.data.id as PairingRequestId, input.data.secret, authority,
-      operation === 'cancel', async (device) => {
-        const cookie = await issueCookie(request, device)
+    const result = requests.poll(input.data.id as PairingRequestId, input.data.secret, authority,
+      operation === 'cancel', () => {
+        const cookie = issueCookie(request)
         return cookie !== undefined && new URL(ctx.webApp.getAdvertisedUrl()).protocol === 'https:' && !cookie.includes('; Secure')
           ? `${cookie}; Secure` : cookie
       })
-    if (stopped()) {
-      send(response, 503, { status: 'unavailable' })
-      return
-    }
     if (result.status === 'completed') {
       send(response, 200, { status: 'completed' }, { 'set-cookie': result.cookie })
       return
@@ -132,7 +127,6 @@ async function handleRequest(
 }
 
 function send(response: ServerResponse, status: number, body: object, headers: Record<string, string> = {}): void {
-  if (response.destroyed) return
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers })
   response.end(JSON.stringify(body))
 }

@@ -41,10 +41,8 @@ export interface DeepSeekFilePolicy {
 /** Connection facts needed by file operations. */
 export interface DeepSeekFileConnection {
   baseURL: string
-  /** Request headers ready to send to the Files endpoint. */
+  /** Provider-resolved authentication headers for this endpoint. */
   headers: Readonly<Record<string, string>>
-  /** Credential-only headers for file reuse. If omitted, reuse is scoped by {@link headers}. */
-  credentialHeaders?: Readonly<Record<string, string>> | undefined
 }
 
 /** Result of one file-id resolution. */
@@ -75,7 +73,7 @@ interface SharedUpload {
 
 /** The Files resource's parent URL identifies the upload namespace. */
 function fileScope(connection: DeepSeekFileConnection) {
-  return deepSeekFileScope(messagesApiRoot(connection.baseURL), serializeAuthHeaders(connection.credentialHeaders ?? connection.headers))
+  return deepSeekFileScope(messagesApiRoot(connection.baseURL), serializeAuthHeaders(connection.headers))
 }
 
 function abortReason(signal: AbortSignal): Error {

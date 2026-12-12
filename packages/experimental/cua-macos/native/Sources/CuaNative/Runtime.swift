@@ -99,8 +99,7 @@ struct HelperConfiguration: Sendable {
     var textEventIntervalSeconds: Double = 0.00025
     var maxClickHoldMs = 5000
     var inputGap = InputGaps()
-    var recentActivityWindowMs: Int? = 30_000
-    var activityReadKey: UUID?
+    var recentActivityWindowMs: Int? = 60_000
     var timeoutSeconds: Double = 30
     var screenshotTimeoutSeconds: Double = 5
 
@@ -153,7 +152,7 @@ struct HelperConfiguration: Sendable {
         guard let fields = decoded.object, Set(fields.keys) == ["type", "protocol", "runtimeKey", "config"],
               fields["type"] == .string("hello"), fields["protocol"] == .number(1),
               fields["runtimeKey"] == .string(runtimeKey), let config = fields["config"]?.object,
-              Set(config.keys).subtracting(["inputGap", "activityReadKey"]) == ["maxRequestBytes", "maxResponseBytes", "axTimeoutMs", "textEventIntervalMs", "maxClickHoldMs", "screenshotTimeoutMs", "timeoutMs", "graceMs", "recentActivityWindowMs"] else {
+              Set(config.keys).subtracting(["inputGap"]) == ["maxRequestBytes", "maxResponseBytes", "axTimeoutMs", "textEventIntervalMs", "maxClickHoldMs", "screenshotTimeoutMs", "timeoutMs", "graceMs", "recentActivityWindowMs"] else {
             throw NativeFailure(code: "NATIVE_PROTOCOL", message: "Expected shared helper protocol 1 hello for this runtime")
         }
         func number(_ name: String) throws -> String {
@@ -173,10 +172,6 @@ struct HelperConfiguration: Sendable {
         ]
         try self.init(arguments: args)
         if let value = config["inputGap"] { inputGap = try InputGaps(value) }
-        if let value = config["activityReadKey"] {
-            guard let text = value.string, let key = UUID(uuidString: text) else { throw RequestParameters.invalid("Invalid window activity read key") }
-            activityReadKey = key
-        }
     }
 }
 
@@ -229,10 +224,9 @@ final class JSONLWriter: Sendable {
         self.limit = limit; self.channel = channel; self.writeTimeout = writeTimeout
     }
 
-    /// Writes an interim frame, which the helper sends about the request in progress before that request's reply.
-    func interim(_ value: JSONValue) {
+    func diagnostic(_ value: JSONValue) {
         queue.async { [self] in
-            // The operation reply owns transport failures; interim frames remain best effort.
+            // The operation reply owns transport failures; diagnostics remain best effort.
             try? send(value)
         }
     }

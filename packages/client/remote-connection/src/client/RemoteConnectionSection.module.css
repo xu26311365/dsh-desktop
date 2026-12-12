@@ -2,14 +2,11 @@
 .section {
   display: flex;
   flex-direction: column;
+  gap: 16px;
   width: 100%;
   max-width: 720px;
   min-width: 0;
   color: var(--dsw-alias-label-primary);
-}
-
-.settings {
-  gap: 28px;
 }
 
 .section {
@@ -74,20 +71,16 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.card,
-.cardSurface {
-  min-width: 0;
-  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
-  border-radius: var(--dsw-radius-xl);
-  background: var(--dsw-alias-settings-card-fill);
-}
-
 .card {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-width: 0;
   box-sizing: border-box;
   padding: 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
 }
 
 .cardBody {

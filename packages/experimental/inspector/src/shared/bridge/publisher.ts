@@ -1,6 +1,5 @@
 /** Source-side interfaces shared by MessagePort and WebSocket bridge implementations. */
 
-import type { StallProfileSummary } from '../stalls.ts'
 import type { InspectorJsonValue } from '../json.ts'
 import type { InspectorQuery, InspectorQueryRequester, InspectorQueryResultFor } from './messages/query/commands.ts'
 
@@ -22,15 +21,12 @@ export interface InspectorStatePublisher extends InspectorPublisher {
 }
 
 /** Shared capabilities exposed above a Host MessagePort or Client WebSocket carrier. */
-export interface InspectorConnection extends InspectorStatePublisher, InspectorQueryRequester {
-  /** Observe cached retained metadata and subsequent Worker snapshots. */
-  subscribeStalls(listener: (profiles: readonly StallProfileSummary[]) => void): () => void
-}
+export interface InspectorConnection extends InspectorStatePublisher, InspectorQueryRequester {}
 
 /** Shared observation and query delegation inherited by both source transports. */
 export abstract class InspectorSourceConnection implements InspectorConnection {
   protected abstract readonly publisher: InspectorStatePublisher
-  protected abstract readonly queries: InspectorQueryRequester & Pick<InspectorConnection, 'subscribeStalls'>
+  protected abstract readonly queries: InspectorQueryRequester
 
   /** Publish one JSON observation without waiting on its carrier. */
   publish(topic: string, payload: InspectorJsonValue, monotonicMs = performance.now()): void {
@@ -40,11 +36,6 @@ export abstract class InspectorSourceConnection implements InspectorConnection {
   /** Retain and publish one state value for reconnect or replacement recovery. */
   setState(topic: string, payload: InspectorJsonValue, monotonicMs = performance.now()): void {
     this.publisher.setState(topic, payload, monotonicMs)
-  }
-
-  /** Observe retained metadata through the same authenticated source carrier. */
-  subscribeStalls(listener: (profiles: readonly StallProfileSummary[]) => void): () => void {
-    return this.queries.subscribeStalls(listener)
   }
 
   /** Execute one non-CDP query through the active source generation. */

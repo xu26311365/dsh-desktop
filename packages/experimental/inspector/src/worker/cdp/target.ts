@@ -38,6 +38,8 @@ export function handleScaffold(
     case 'Page.setLifecycleEventsEnabled':
     case 'Target.setDiscoverTargets':
     case 'Target.setAutoAttach':
+    case 'Log.enable':
+    case 'Log.disable':
     case 'Console.enable':
     case 'Console.disable':
       return {}
