@@ -17,7 +17,10 @@ concurrency:
 
 jobs:
   package:
-    runs-on: windows-2025
+    # windows-2022 pins the VS 2022 toolchain the upstream packaging flow was validated
+    # against; the windows-2025 image now ships the VS 2026 preview, whose MSVC turns
+    # <experimental/coroutine> deprecation into a hard error inside the app-cast helper build.
+    runs-on: windows-2022
     timeout-minutes: 180
     defaults:
       run:
@@ -26,6 +29,8 @@ jobs:
       DSH_DESKTOP_APP_ID: com.deepseek.dsh
       DSH_DESKTOP_PACKAGE_CACHE_DIR: D:\dsh-public-cache
       DSH_TELEMETRY_DISABLED: '1'
+      # Belt and braces for toolchains that still ship the deprecated <experimental/coroutine>.
+      CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
       BUILD_VERSION: 0.3.0-alpha.1
     steps:
       - name: Checkout
