@@ -269,7 +269,8 @@ describe('ui-settings-general apply', () => {
     vi.stubGlobal('dshDesktop', { protocolVersion: 1, service: { restart, restartApplication } })
     onTestFinished(() => { vi.unstubAllGlobals() })
     const { c } = await client(mock, start)
-    const group = ownEntries(c, 'settings.general.group').find(entry => entry.options.id === 'service')!
+    const groups = () => c.ctx.slots.entries('settings.general.group').filter(entry => entry.locale === NS)
+    const group = groups().find(entry => entry.options.id === 'service')!
     expect(group.options).toMatchObject({ id: 'service', order: 70 })
     expect(resolveSlotLabel(group.options.label)).toBe('服务控制')
     const injected = group.inject!()
@@ -281,7 +282,7 @@ describe('ui-settings-general apply', () => {
     expect(restartApplication).toHaveBeenCalledOnce()
     await c.unload(SELF)
     await c.flush()
-    expect(ownEntries(c, 'settings.general.group').some(entry => entry.options.id === 'service')).toBe(false)
+    expect(groups().some(entry => entry.options.id === 'service')).toBe(false)
   }, COLD_BOOT_TIMEOUT_MS)
 
   it('the nav label thunk follows the active locale without re-registration', async ({ mock, start }) => {
