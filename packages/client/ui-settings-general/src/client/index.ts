@@ -36,11 +36,12 @@ import { compareGroupOrder } from './group-order.ts'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
-import type { DesktopPermission, DesktopPermissionsBridge, DesktopServiceBridge, DesktopUpdateBridge } from '../types.ts'
+import type { DesktopDiagnosticsBridge, DesktopPermission, DesktopPermissionsBridge, DesktopServiceBridge, DesktopUpdateBridge } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, DesktopChannelToast } from './DesktopChannelRow.tsx'
 import { DesktopPermissions } from './DesktopPermissions.tsx'
 import { DesktopServiceSettings } from './DesktopServiceSettings.tsx'
+import { DesktopDiagnosticsSettings } from './DesktopDiagnosticsSettings.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
 import { GeneralSection, type GeneralSectionInjected } from './GeneralSection.tsx'
@@ -60,6 +61,7 @@ interface DesktopCarrier {
   updates?: DesktopUpdateBridge
   service?: DesktopServiceBridge
   permissions?: DesktopPermissionsBridge
+  diagnostics?: DesktopDiagnosticsBridge
 }
 
 export type {
@@ -213,6 +215,19 @@ export function apply(ctx: ClientContext): void {
         openPermissionSettings: (permission: DesktopPermission) => permissions.openSettings(permission),
       }),
     }, DesktopPermissions))
+  }
+  const diagnosticsBridge = carrier?.protocolVersion === 1 ? carrier.diagnostics : undefined
+  if (diagnosticsBridge !== undefined) {
+    const diagnostics = diagnosticsBridge
+    ctx.slots.inject('settings.general.group', () => ctx.slots.register({
+      name: 'settings.general.group', id: 'diagnostics', order: 90, locale: NS,
+      label: () => t('general.group.diagnostics'),
+      children: {},
+      inject: () => ({
+        exportDiagnostics: () => diagnostics.export(),
+        openDiagnosticsFolder: () => diagnostics.openFolder(),
+      }),
+    }, DesktopDiagnosticsSettings))
   }
   // The shared ConfigForm mirror updates after document commits and reconnects.
   const documentController = ctx.remote.$host.isLoopback

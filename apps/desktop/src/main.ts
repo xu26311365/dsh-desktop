@@ -77,6 +77,9 @@ import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+import { DesktopDiagnostics } from './diagnostics.ts'
+import { RollingRendererEvidence } from './renderer-evidence.ts'
+import { collectRendererDiagnostics, RENDERER_SAMPLE_MS } from './renderer-diagnostics.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
@@ -395,6 +398,9 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 async function main(): Promise<void> {
   const desktopSettings = await readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
+  const diagnostics = new DesktopDiagnostics(app.getPath('logs'))
+  diagnostics.begin({ version: app.getVersion(), platform: process.platform })
+  const rendererEvidence = new RollingRendererEvidence(() => mainWindow?.webContents)
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
@@ -1068,6 +1074,30 @@ async function main(): Promise<void> {
     if (!isDesktopRendererStatus(status)) throw new Error('desktop: unsupported renderer status')
     rendererRecovery?.report(status)
   })
+  ipcMain.handle(DESKTOP_IPC.diagnosticsExport, async (event) => {
+    assertProductSender(event)
+    // A page that cannot be sampled is itself evidence, so the export proceeds without it.
+    const renderer = await collectRendererDiagnostics(mainWindow?.webContents, { sampleMs: RENDERER_SAMPLE_MS })
+    const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
+    const file = join(app.getPath('downloads'), `dsh-desktop-diagnostics-${stamp}.json`)
+    await diagnostics.exportTo(file, {
+      version: app.getVersion(),
+      platform: process.platform,
+      selected: 'desktop',
+      profiles: ['desktop'],
+      phase: backend.state.phase === 'error' ? 'failed' : 'running',
+      preferences: { logLevel: diagnostics.level },
+      trayAvailable: tray !== undefined,
+      browserUrl: navigation?.url ?? null,
+    }, renderer)
+    shell.showItemInFolder(file)
+    return file
+  })
+  ipcMain.handle(DESKTOP_IPC.diagnosticsOpenFolder, async (event) => {
+    assertProductSender(event)
+    diagnostics.flush(true)
+    await shell.openPath(app.getPath('logs'))
+  })
   const permissions = new DesktopPermissions({
     platform: process.platform,
     // Electron's Windows typings omit 'screen'; macOS reports it and Windows has no screen grant to read.
@@ -1294,6 +1324,8 @@ async function main(): Promise<void> {
     updateSchedule.dispose()
     powerMonitor.off('resume', automaticCheck)
     updates.dispose()
+    rendererEvidence.stop()
+    diagnostics.end(true)
   })
 
   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
@@ -1508,6 +1540,7 @@ async function main(): Promise<void> {
       record: (event, fields) => {
         // The crash report already carries the last navigation and console lines; these events explain them.
         rendererConsole.push(`${event} ${JSON.stringify(fields)}`)
+        diagnostics.record({ source: 'renderer.recovery', event, level: event === 'render.failed' ? 'warn' : 'info', fields })
       },
     })
   }
@@ -1558,6 +1591,8 @@ async function main(): Promise<void> {
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
+      diagnostics.record({ source: 'renderer.console', event: 'error', level: 'error',
+        message: `${details.sourceId}:${String(details.lineNumber)} ${details.message}` })
     })
     window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       if (isMainFrame && code !== -3 && !quitting && !window.isDestroyed()) {
@@ -1779,6 +1814,8 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
+  // The rolling sample is the only evidence of a page that stops answering later.
+  rendererEvidence.start()
   // Reveal the official boot page immediately; the backend keeps starting in the background and the
   // same navigation promise is reused by reconcileBackend, so the placeholder and the real load share
   // one navigation.

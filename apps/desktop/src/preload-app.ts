@@ -110,6 +110,10 @@ function createProductApi(): DshDesktopProductApi {
     renderer: {
       report: status => ipcRenderer.invoke(DESKTOP_IPC.rendererHealthy, status) as Promise<void>,
     },
+    diagnostics: {
+      export: () => ipcRenderer.invoke(DESKTOP_IPC.diagnosticsExport) as Promise<string>,
+      openFolder: () => ipcRenderer.invoke(DESKTOP_IPC.diagnosticsOpenFolder) as Promise<void>,
+    },
   }
 }
 

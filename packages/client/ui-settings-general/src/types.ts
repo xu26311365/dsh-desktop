@@ -36,6 +36,14 @@ export interface DesktopServiceBridge {
   restartApplication(): Promise<void>
 }
 
+/** Shell-owned diagnostics export; the written file stays on this machine. */
+export interface DesktopDiagnosticsBridge {
+  /** @returns The absolute path of the export, revealed in the file manager. */
+  export(): Promise<string>
+  /** @returns After the shell opened the folder that holds the diagnostics history. */
+  openFolder(): Promise<void>
+}
+
 
 /** Native permission kinds the desktop shell reports; a browser page has none. */
 export type DesktopPermission = 'microphone' | 'screen' | 'accessibility'
