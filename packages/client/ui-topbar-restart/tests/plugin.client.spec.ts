@@ -22,7 +22,7 @@ async function bench(bridge: LifecycleStub | { readonly protocolVersion: 1; read
   onTestFinished(() => runtime.dispose())
   const { ctx } = runtime
   await runtime.declare({ 'shell.overlay': { kind: 'list', scope: 'root' } })
-  const registerLocale = vi.fn(() => () => {})
+  const registerLocale = vi.fn((_name: string, _dictionaries: Record<string, unknown>) => () => {})
   ctx.provide('locale', { register: registerLocale, bind: () => (key: string) => key } as never)
   const fiber = ctx.plugin({ apply, inject })
   await fiber.await()
@@ -33,9 +33,9 @@ it('registers the restart menu when the shell answers both verbs', async () => {
   const lifecycle = { reloadRenderer: vi.fn(async () => {}), restartApplication: vi.fn(async () => {}) }
   const { runtime, fiber, registerLocale } = await bench({ protocolVersion: 1, service: lifecycle })
   expect(registerLocale).toHaveBeenCalledOnce()
-  const [namespace, dictionaries] = registerLocale.mock.calls[0] ?? []
+  const [namespace, dictionaries] = registerLocale.mock.calls[0] ?? ['', {}]
   expect(namespace).toBe('topbarRestart')
-  expect(Object.keys(dictionaries ?? {})).toEqual(['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
+  expect(Object.keys(dictionaries)).toEqual(['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'])
   expect(runtime.ctx.slots.entries('shell.overlay').map(entry => entry.options.id)).toEqual(['topbar.restart'])
   await fiber.dispose()
   expect(runtime.ctx.slots.entries('shell.overlay')).toEqual([])
