@@ -18,6 +18,8 @@ import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { DesktopAuthenticationEnd, receiveDesktopSecret } from './authentication.ts'
+import { installOfficeEngineResolution } from './office-engine.ts'
+import { installSharpWasmResolution } from './sharp-wasm.ts'
 import * as DesktopAuthentication from '@deepseek-ai/dsh-host-authentication-desktop'
 
 async function main(): Promise<void> {
@@ -41,6 +43,10 @@ async function main(): Promise<void> {
     return
   }
   const runtimeDir = process.argv[2] as string
+  // Packaged runtimes hand engine files to native children, so both resolvers must be installed
+  // before any profile code can load `sharp` or a LibreOffice engine package (Next `src/index.ts`).
+  installOfficeEngineResolution(runtimeDir)
+  installSharpWasmResolution(runtimeDir)
   const projectDir = process.argv[3] as string
   const { values, positionals: [pnpm, nodeBin] } = parseArgs({
     args: process.argv.slice(5),
