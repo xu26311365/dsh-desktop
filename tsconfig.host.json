@@ -396,6 +396,7 @@
     { "path": "./packages/client/ui-connector-account/tsconfig.host.json" },
     { "path": "./packages/client/ui-settings/tsconfig.host.json" },
     { "path": "./packages/client/ui-settings-general/tsconfig.host.json" },
+    { "path": "./packages/client/ui-sidechat-guide/tsconfig.host.json" },
     { "path": "./packages/client/ui-tool/tsconfig.host.json" },
     { "path": "./packages/client/ui-topbar-restart/tsconfig.host.json" },
     { "path": "./packages/client/ui-user-questions/tsconfig.host.json" },
