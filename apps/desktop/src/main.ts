@@ -9,6 +9,9 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
+import { desktopTerminalStateDirectory, openDesktopTerminal } from './desktop-terminal.ts'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -1289,7 +1292,36 @@ async function main(): Promise<void> {
       { role: 'hideOthers', label: currentDesktopLocale().messages.hideOtherApplications },
       { role: 'unhide', label: currentDesktopLocale().messages.showAllApplications }, { type: 'separator' }]
     : []
+  /**
+   * Open an isolated console whose `dsh` shim targets the desktop profile.
+   *
+   * Ported from NEXT (`src/desktop-terminal.ts`): the generated shim directory is prepended to
+   * `PATH` for the child only, so the packaged CLI is reachable without changing the user's shell.
+   */
+  const openTerminal = (): void => {
+    const runtime = runtimeResources()
+    const home = resolveDshHome()
+    try {
+      openDesktopTerminal({
+        platform: process.platform,
+        appExecutable: process.execPath,
+        dshBootstrapPath: join(runtime.dsh, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'),
+        pnpmBinPath: runtime.pnpm,
+        electronVersion: process.versions.electron,
+        profileName: 'desktop',
+        productVersion: app.getVersion(),
+        profileDir: resolveDesktopPaths(home).profile,
+        homeDir: home,
+        stateDir: desktopTerminalStateDirectory(app.getPath('userData'), 'desktop'),
+        spawn,
+      })
+    } catch (error) {
+      console.error('dsh desktop: could not open terminal', error)
+    }
+  }
   const applicationItems = (): MenuItemConstructorOptions[] => [
+    { label: currentDesktopLocale().messages.openTerminal, click: () => { openTerminal() } },
+    { type: 'separator' },
     // Windows has no system About panel; Electron's fallback is a plain
     // message box, so the shell shows its own dimmed dialog instead.
     process.platform === 'win32'
@@ -1336,7 +1368,7 @@ async function main(): Promise<void> {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: trayIconPath, locale: currentDesktopLocale,
-        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() } })
+        open: () => { focusPrimaryWindow() }, terminal: () => { openTerminal() }, quit: () => { app.quit() } })
     } catch (error) { console.warn('desktop tray: unavailable', error) }
   }
   const backgroundNotice = process.platform === 'win32'
