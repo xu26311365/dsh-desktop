@@ -9,6 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { TopbarRestart, type DesktopLifecycleBridge } from './TopbarRestart.tsx'
+import { RendererHealth } from './RendererHealth.tsx'
 import { en, ja, es, fr, de, ru, pt, zh, type TopbarRestartKey } from './locales.ts'
 
 export type { TopbarRestartKey } from './locales.ts'
@@ -55,4 +56,9 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: () => ({ lifecycle }),
   }, TopbarRestart))
+  // The mount of this null entry is the readiness signal the Electron repair loop waits for.
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'renderer.health',
+  }, RendererHealth))
 }

@@ -32,6 +32,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { DesktopPermissions } from './permissions.ts'
+import { DesktopRendererRecovery, isDesktopRendererStatus, type DesktopNavigationCause } from './renderer-recovery.ts'
 import type { DesktopPermissionStatus } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
@@ -532,11 +533,18 @@ async function main(): Promise<void> {
     })
   })
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
-  const navigateMain = (url: string): Promise<void> => {
+  /** Repair loop of the main window's renderer; replaced whenever a window is created. */
+  let rendererRecovery: DesktopRendererRecovery | undefined
+  /** Whether the current document has ever reported itself mounted, for the failure report wording. */
+  let rendererHealthy = false
+  /** Who asks for the next main-document navigation, consumed by that document's first navigation event. */
+  let pendingNavigationCause: DesktopNavigationCause | undefined
+  const navigateMain = (url: string, cause: DesktopNavigationCause = 'page'): Promise<void> => {
     const window = mainWindow
     if (quitting || window === undefined || window.isDestroyed()) return Promise.resolve()
     if (navigation?.window === window && navigation.url === url) return navigation.promise
     const next = { window, url, promise: Promise.resolve() }
+    pendingNavigationCause = cause
     next.promise = window.loadURL(url).catch((error: unknown) => {
       if (quitting || shuttingDown || window.isDestroyed() || navigation !== next
         || (error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED')) return
@@ -668,7 +676,7 @@ async function main(): Promise<void> {
           if (quitting) return
           // A replacement Host can have a new port, cookie, or boot injections even at the same URL.
           navigation = undefined
-          await navigateMain(applicationUrl)
+          await navigateMain(applicationUrl, 'reload')
           if (backend.host !== undefined) updateJournal?.action('workspace-ready')
         })
         workspaceRecovery = recovery
@@ -694,7 +702,7 @@ async function main(): Promise<void> {
 
   const reconcileBackend = (): Promise<void> => {
     startup ??= (async () => {
-      await navigateMain(applicationUrl)
+      await navigateMain(applicationUrl, 'open')
       await backend.start(async () => {
         await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
       })
@@ -717,7 +725,7 @@ async function main(): Promise<void> {
       await backend.start(prepareHostEnvironment)
       // A replacement Host can have a new port, cookie, or boot injections even at the same URL.
       navigation = undefined
-      await navigateMain(applicationUrl)
+      await navigateMain(applicationUrl, 'reload')
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
     })().catch((error: unknown) => {
       reportFatal(error, 'host')
@@ -1043,6 +1051,7 @@ async function main(): Promise<void> {
   })
   ipcMain.handle(DESKTOP_IPC.serviceReloadRenderer, (event) => {
     assertProductSender(event)
+    pendingNavigationCause = 'reload'
     mainWindow?.webContents.reload()
   })
   ipcMain.handle(DESKTOP_IPC.serviceRestart, async (event) => {
@@ -1053,6 +1062,11 @@ async function main(): Promise<void> {
     assertProductSender(event)
     app.relaunch()
     quitWithoutConfirmation()
+  })
+  ipcMain.handle(DESKTOP_IPC.rendererHealthy, (event, status: unknown) => {
+    assertProductSender(event)
+    if (!isDesktopRendererStatus(status)) throw new Error('desktop: unsupported renderer status')
+    rendererRecovery?.report(status)
   })
   const permissions = new DesktopPermissions({
     platform: process.platform,
@@ -1477,11 +1491,42 @@ async function main(): Promise<void> {
       window.hide()
     }
   }
+  /**
+   * Replace the repair loop of the main window.
+   * @param window - Main window whose renderer is repaired.
+   */
+  const resetRendererRecovery = (window: BrowserWindow): void => {
+    rendererRecovery?.stop()
+    rendererRecovery = new DesktopRendererRecovery({
+      available: () => !quitting && !shuttingDown && !recovery.active && mainWindow === window
+        && !window.isDestroyed() && backend.state.phase !== 'error',
+      reload: () => navigateMain(applicationUrl, 'recovery'),
+      exhausted: (detail) => {
+        reportFatal(new Error(`Renderer recovery exhausted after ${rendererHealthy ? 'a mounted' : 'an unmounted'} page: ${detail}`), 'renderer')
+      },
+      healthy: () => { rendererHealthy = true },
+      record: (event, fields) => {
+        // The crash report already carries the last navigation and console lines; these events explain them.
+        rendererConsole.push(`${event} ${JSON.stringify(fields)}`)
+      },
+    })
+  }
+  /**
+   * Repair the main window after a load, preload, or process failure.
+   * @param window - Window that failed.
+   * @param error - What the failure reported.
+   */
+  const failRenderer = (window: BrowserWindow, error: unknown): void => {
+    if (quitting || shuttingDown || recovery.active || mainWindow !== window || window.isDestroyed()) return
+    rendererRecovery?.fail(error instanceof Error ? error.message : String(error))
+  }
   const createMainWindow = (): BrowserWindow => {
     const window = createWindow(appPreload, false, true)
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
+    resetRendererRecovery(window)
+    rendererHealthy = false
     window.on('focus', automaticCheck)
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
@@ -1506,6 +1551,7 @@ async function main(): Promise<void> {
     }
     window.on('closed', () => {
       if (mainWindow !== window) return
+      rendererRecovery?.stop()
       mainWindow = undefined
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
     })
@@ -1515,14 +1561,38 @@ async function main(): Promise<void> {
     })
     window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       if (isMainFrame && code !== -3 && !quitting && !window.isDestroyed()) {
-        reportFatal(new Error(`Desktop page failed to load: ${url} (${String(code)}: ${description})`), 'renderer')
+        failRenderer(window, new Error(`Desktop page failed to load: ${url} (${String(code)}: ${description})`))
       }
     })
     window.webContents.on('preload-error', (_event, _path, error) => {
-      if (!quitting && !window.isDestroyed()) reportFatal(error, 'renderer')
+      if (!quitting && !window.isDestroyed()) failRenderer(window, error)
     })
     // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
     // navigations keep its textures.
+    window.webContents.on('did-start-navigation', (_details, _url, inPlace, isMain) => {
+      if (!isMain || inPlace || mainWindow !== window) return
+      const cause = pendingNavigationCause ?? 'page'
+      pendingNavigationCause = undefined
+      rendererRecovery?.navigating(cause)
+    })
+    window.webContents.on('did-finish-load', () => {
+      if (mainWindow !== window) return
+      rendererRecovery?.loaded()
+      // The readiness deadline starts only once the Host has supplied this document's boot data.
+      if (backend.state.phase === 'ready') rendererRecovery?.booted()
+    })
+    // Chromium reports a main window that stopped answering input, and again once it answers.
+    let unresponsiveAt: number | undefined
+    window.on('unresponsive', () => {
+      if (quitting || mainWindow !== window || unresponsiveAt !== undefined) return
+      unresponsiveAt = Date.now()
+      rendererConsole.push('window.unresponsive')
+    })
+    window.on('responsive', () => {
+      if (quitting || mainWindow !== window || unresponsiveAt === undefined) return
+      rendererConsole.push(`window.responsive ${String(Date.now() - unresponsiveAt)}ms`)
+      unresponsiveAt = undefined
+    })
     window.webContents.on('did-navigate', () => {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
@@ -1530,7 +1600,7 @@ async function main(): Promise<void> {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
-        reportFatal(new Error(`Desktop renderer exited: ${details.reason}`), 'renderer')
+        failRenderer(window, new Error(`Desktop renderer exited: ${details.reason}`))
       }
     })
     return window
@@ -1538,7 +1608,7 @@ async function main(): Promise<void> {
   const enterWorkspace = async ({ activate = true }: { activate?: boolean } = {}): Promise<void> => {
     if (quitting) return
     const window = mainWindow ?? createMainWindow()
-    await navigateMain(applicationUrl)
+    await navigateMain(applicationUrl, 'open')
     if (isQuitting() || recovery.active || window.isDestroyed()) return
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
@@ -1638,7 +1708,7 @@ async function main(): Promise<void> {
     const window = welcomeWindow ?? mainWindow
     if (window === undefined || window.isDestroyed()) {
       try { createMainWindow() } catch (error) { reportFatal(error, 'main'); return }
-      void (backend.state.phase === 'ready' ? openInitialWindow() : navigateMain(applicationUrl)).catch((error: unknown) => { reportFatal(error, 'main') })
+      void (backend.state.phase === 'ready' ? openInitialWindow() : navigateMain(applicationUrl, 'open')).catch((error: unknown) => { reportFatal(error, 'main') })
       return
     }
     // Startup and sign-out select the visible window before activation may reveal the workspace.
@@ -1712,7 +1782,7 @@ async function main(): Promise<void> {
   // Reveal the official boot page immediately; the backend keeps starting in the background and the
   // same navigation promise is reused by reconcileBackend, so the placeholder and the real load share
   // one navigation.
-  void navigateMain(applicationUrl).catch((error: unknown) => { reportFatal(error, 'main') })
+  void navigateMain(applicationUrl, 'open').catch((error: unknown) => { reportFatal(error, 'main') })
   mainWindow.show()
   if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
   const developmentPolicy = app.isPackaged ? undefined : process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG

@@ -46,6 +46,7 @@ export const DESKTOP_IPC = {
   serviceReloadRenderer: 'dsh-desktop:service-reload-renderer',
   serviceRestart: 'dsh-desktop:service-restart',
   serviceRestartApplication: 'dsh-desktop:service-restart-application',
+  rendererHealthy: 'dsh-desktop:renderer-healthy',
   permissionsQuery: 'dsh-desktop:permissions-query',
   permissionsRequest: 'dsh-desktop:permissions-request',
   permissionsOpenSettings: 'dsh-desktop:permissions-open-settings',
@@ -126,7 +127,14 @@ export interface DshDesktopProductApi {
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
   }
   readonly service: DesktopServiceBridge
+  /** Metadata-only health report from the mounted shell, used by the renderer repair loop. */
+  readonly renderer?: DesktopRendererBridge
   readonly permissions: DesktopPermissionsBridge
+}
+
+/** The one status a mounted shell reports about itself. */
+export interface DesktopRendererBridge {
+  report(status: 'healthy'): Promise<void>
 }
 
 /** Scheme of Desktop-owned application documents. */
