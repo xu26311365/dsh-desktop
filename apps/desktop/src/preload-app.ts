@@ -12,13 +12,7 @@ import { syncWindowsAppearance } from './preload-windows.ts'
 import { installMandatoryUpdateOverlay } from './preload-mandatory-overlay.ts'
 import { createDesktopBrowserBridge } from './preload-browser.ts'
 import type { FileDragHandle } from '@deepseek-ai/dsh-util-file-drag'
-import type { DesktopPermissionSnapshot } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { createSharedTextureClientExport } from './shared-texture/preload.ts'
-
-function requireUserActivation<T>(action: () => Promise<T>): Promise<T> {
-  if (!navigator.userActivation.isActive) return Promise.reject(new Error('A Desktop permission change needs a user gesture'))
-  return action()
-}
 
 function createProductApi(): DshDesktopProductApi {
   return {
@@ -92,27 +86,9 @@ function createProductApi(): DshDesktopProductApi {
         return () => { ipcRenderer.off(DESKTOP_IPC.updatesPresentation, handle) }
       },
     },
-    permissions: {
-      query: permission =>
-        ipcRenderer.invoke(DESKTOP_IPC.permissionsQuery, permission) as Promise<DesktopPermissionSnapshot>,
-      request: permission => requireUserActivation(
-        () => ipcRenderer.invoke(DESKTOP_IPC.permissionsRequest, permission) as Promise<DesktopPermissionSnapshot>,
-      ),
-      openSettings: permission => requireUserActivation(
-        async () => { await ipcRenderer.invoke(DESKTOP_IPC.permissionsOpenSettings, permission) },
-      ),
-    },
     service: {
-      reloadRenderer: () => ipcRenderer.invoke(DESKTOP_IPC.serviceReloadRenderer) as Promise<void>,
       restart: () => ipcRenderer.invoke(DESKTOP_IPC.serviceRestart) as Promise<void>,
       restartApplication: () => ipcRenderer.invoke(DESKTOP_IPC.serviceRestartApplication) as Promise<void>,
-    },
-    renderer: {
-      report: status => ipcRenderer.invoke(DESKTOP_IPC.rendererHealthy, status) as Promise<void>,
-    },
-    diagnostics: {
-      export: () => ipcRenderer.invoke(DESKTOP_IPC.diagnosticsExport) as Promise<string>,
-      openFolder: () => ipcRenderer.invoke(DESKTOP_IPC.diagnosticsOpenFolder) as Promise<void>,
     },
   }
 }

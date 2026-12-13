@@ -9,9 +9,6 @@ import type { ProductEventMap, ProductEvent } from '@deepseek-ai/dsh-client-prod
 import { WINDOWS_TITLEBAR_HEIGHT } from './windows-layout.ts'
 import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { spawn } from 'node:child_process'
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { desktopTerminalStateDirectory, openDesktopTerminal } from './desktop-terminal.ts'
 import { fileURLToPath } from 'node:url'
 import {
   app,
@@ -26,14 +23,10 @@ import {
   protocol,
   session,
   shell,
-  systemPreferences,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
-import { DesktopPermissions } from './permissions.ts'
-import { DesktopRendererRecovery, isDesktopRendererStatus, type DesktopNavigationCause } from './renderer-recovery.ts'
-import type { DesktopPermissionStatus } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
@@ -77,9 +70,6 @@ import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
 import { DesktopQuitConfirmation } from './quit-confirmation.ts'
-import { DesktopDiagnostics } from './diagnostics.ts'
-import { RollingRendererEvidence } from './renderer-evidence.ts'
-import { collectRendererDiagnostics, RENDERER_SAMPLE_MS } from './renderer-diagnostics.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
@@ -398,9 +388,6 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
 async function main(): Promise<void> {
   const desktopSettings = await readDesktopSettings(app.getPath('userData'))
   void pruneCrashReports(app.getPath('logs'))
-  const diagnostics = new DesktopDiagnostics(app.getPath('logs'))
-  diagnostics.begin({ version: app.getVersion(), platform: process.platform })
-  const rendererEvidence = new RollingRendererEvidence(() => mainWindow?.webContents)
   const journalDirectory = process.env.DSH_DESKTOP_UPDATE_JOURNAL_DIR
   const updateJournal = journalDirectory === undefined ? undefined : new DesktopUpdateJournal(journalDirectory, app.getVersion())
   const resources = runtimeResources()
@@ -539,18 +526,11 @@ async function main(): Promise<void> {
     })
   })
   let navigation: { window: BrowserWindow; url: string; promise: Promise<void> } | undefined
-  /** Repair loop of the main window's renderer; replaced whenever a window is created. */
-  let rendererRecovery: DesktopRendererRecovery | undefined
-  /** Whether the current document has ever reported itself mounted, for the failure report wording. */
-  let rendererHealthy = false
-  /** Who asks for the next main-document navigation, consumed by that document's first navigation event. */
-  let pendingNavigationCause: DesktopNavigationCause | undefined
-  const navigateMain = (url: string, cause: DesktopNavigationCause = 'page'): Promise<void> => {
+  const navigateMain = (url: string): Promise<void> => {
     const window = mainWindow
     if (quitting || window === undefined || window.isDestroyed()) return Promise.resolve()
     if (navigation?.window === window && navigation.url === url) return navigation.promise
     const next = { window, url, promise: Promise.resolve() }
-    pendingNavigationCause = cause
     next.promise = window.loadURL(url).catch((error: unknown) => {
       if (quitting || shuttingDown || window.isDestroyed() || navigation !== next
         || (error instanceof Error && 'code' in error && error.code === 'ERR_ABORTED')) return
@@ -682,7 +662,7 @@ async function main(): Promise<void> {
           if (quitting) return
           // A replacement Host can have a new port, cookie, or boot injections even at the same URL.
           navigation = undefined
-          await navigateMain(applicationUrl, 'reload')
+          await navigateMain(applicationUrl)
           if (backend.host !== undefined) updateJournal?.action('workspace-ready')
         })
         workspaceRecovery = recovery
@@ -708,7 +688,7 @@ async function main(): Promise<void> {
 
   const reconcileBackend = (): Promise<void> => {
     startup ??= (async () => {
-      await navigateMain(applicationUrl, 'open')
+      await navigateMain(applicationUrl)
       await backend.start(async () => {
         await Promise.all([manager.applyRelease(), prepareHostEnvironment()])
       })
@@ -731,7 +711,7 @@ async function main(): Promise<void> {
       await backend.start(prepareHostEnvironment)
       // A replacement Host can have a new port, cookie, or boot injections even at the same URL.
       navigation = undefined
-      await navigateMain(applicationUrl, 'reload')
+      await navigateMain(applicationUrl)
       if (backend.host !== undefined) updateJournal?.action('workspace-ready')
     })().catch((error: unknown) => {
       reportFatal(error, 'host')
@@ -1055,11 +1035,6 @@ async function main(): Promise<void> {
     assertProductSender(event)
     await openUpdatePrompt()
   })
-  ipcMain.handle(DESKTOP_IPC.serviceReloadRenderer, (event) => {
-    assertProductSender(event)
-    pendingNavigationCause = 'reload'
-    mainWindow?.webContents.reload()
-  })
   ipcMain.handle(DESKTOP_IPC.serviceRestart, async (event) => {
     assertProductSender(event)
     await restartHost()
@@ -1068,63 +1043,6 @@ async function main(): Promise<void> {
     assertProductSender(event)
     app.relaunch()
     quitWithoutConfirmation()
-  })
-  ipcMain.handle(DESKTOP_IPC.rendererHealthy, (event, status: unknown) => {
-    assertProductSender(event)
-    if (!isDesktopRendererStatus(status)) throw new Error('desktop: unsupported renderer status')
-    rendererRecovery?.report(status)
-  })
-  ipcMain.handle(DESKTOP_IPC.diagnosticsExport, async (event) => {
-    assertProductSender(event)
-    // A page that cannot be sampled is itself evidence, so the export proceeds without it.
-    const renderer = await collectRendererDiagnostics(mainWindow?.webContents, { sampleMs: RENDERER_SAMPLE_MS })
-    const stamp = new Date().toISOString().replace(/[:.]/gu, '-')
-    const file = join(app.getPath('downloads'), `dsh-desktop-diagnostics-${stamp}.json`)
-    await diagnostics.exportTo(file, {
-      version: app.getVersion(),
-      platform: process.platform,
-      selected: 'desktop',
-      profiles: ['desktop'],
-      phase: backend.state.phase === 'error' ? 'failed' : 'running',
-      preferences: { logLevel: diagnostics.level },
-      trayAvailable: tray !== undefined,
-      browserUrl: navigation?.url ?? null,
-    }, renderer)
-    shell.showItemInFolder(file)
-    return file
-  })
-  ipcMain.handle(DESKTOP_IPC.diagnosticsOpenFolder, async (event) => {
-    assertProductSender(event)
-    diagnostics.flush(true)
-    await shell.openPath(app.getPath('logs'))
-  })
-  const permissions = new DesktopPermissions({
-    platform: process.platform,
-    // Electron's Windows typings omit 'screen'; macOS reports it and Windows has no screen grant to read.
-    mediaStatus: (kind) => {
-      if (kind === 'microphone') return systemPreferences.getMediaAccessStatus('microphone')
-      if (process.platform !== 'darwin') return 'unknown'
-      return (systemPreferences.getMediaAccessStatus as (type: string) => DesktopPermissionStatus)('screen')
-    },
-    accessibilityTrusted: () => systemPreferences.isTrustedAccessibilityClient(false),
-    // Screen capture has no ask call: macOS prompts on the first capture attempt, and Windows owns the grant.
-    askMedia: async (kind) => {
-      if (kind === 'microphone') await systemPreferences.askForMediaAccess('microphone')
-    },
-    promptAccessibility: () => { systemPreferences.isTrustedAccessibilityClient(true) },
-    openExternal: async (url) => { await shell.openExternal(url) },
-  })
-  ipcMain.handle(DESKTOP_IPC.permissionsQuery, (event, permission: unknown) => {
-    assertProductSender(event)
-    return permissions.query(permission)
-  })
-  ipcMain.handle(DESKTOP_IPC.permissionsRequest, (event, permission: unknown) => {
-    assertProductSender(event)
-    return permissions.request(permission)
-  })
-  ipcMain.handle(DESKTOP_IPC.permissionsOpenSettings, async (event, permission: unknown) => {
-    assertProductSender(event)
-    await permissions.openSettings(permission)
   })
 
   let configurationPrompt: Promise<void> | undefined
@@ -1324,8 +1242,6 @@ async function main(): Promise<void> {
     updateSchedule.dispose()
     powerMonitor.off('resume', automaticCheck)
     updates.dispose()
-    rendererEvidence.stop()
-    diagnostics.end(true)
   })
 
   const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'icon-windows.png')
@@ -1373,36 +1289,7 @@ async function main(): Promise<void> {
       { role: 'hideOthers', label: currentDesktopLocale().messages.hideOtherApplications },
       { role: 'unhide', label: currentDesktopLocale().messages.showAllApplications }, { type: 'separator' }]
     : []
-  /**
-   * Open an isolated console whose `dsh` shim targets the desktop profile.
-   *
-   * Ported from NEXT (`src/desktop-terminal.ts`): the generated shim directory is prepended to
-   * `PATH` for the child only, so the packaged CLI is reachable without changing the user's shell.
-   */
-  const openTerminal = (): void => {
-    const runtime = runtimeResources()
-    const home = resolveDshHome()
-    try {
-      openDesktopTerminal({
-        platform: process.platform,
-        appExecutable: process.execPath,
-        dshBootstrapPath: join(runtime.dsh, 'node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'),
-        pnpmBinPath: runtime.pnpm,
-        electronVersion: process.versions.electron,
-        profileName: 'desktop',
-        productVersion: app.getVersion(),
-        profileDir: resolveDesktopPaths(home).profile,
-        homeDir: home,
-        stateDir: desktopTerminalStateDirectory(app.getPath('userData'), 'desktop'),
-        spawn,
-      })
-    } catch (error) {
-      console.error('dsh desktop: could not open terminal', error)
-    }
-  }
   const applicationItems = (): MenuItemConstructorOptions[] => [
-    { label: currentDesktopLocale().messages.openTerminal, click: () => { openTerminal() } },
-    { type: 'separator' },
     // Windows has no system About panel; Electron's fallback is a plain
     // message box, so the shell shows its own dimmed dialog instead.
     process.platform === 'win32'
@@ -1449,7 +1336,7 @@ async function main(): Promise<void> {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {
       tray = new DesktopTray({ iconPath: trayIconPath, locale: currentDesktopLocale,
-        open: () => { focusPrimaryWindow() }, terminal: () => { openTerminal() }, quit: () => { app.quit() } })
+        open: () => { focusPrimaryWindow() }, quit: () => { app.quit() } })
     } catch (error) { console.warn('desktop tray: unavailable', error) }
   }
   const backgroundNotice = process.platform === 'win32'
@@ -1523,43 +1410,11 @@ async function main(): Promise<void> {
       window.hide()
     }
   }
-  /**
-   * Replace the repair loop of the main window.
-   * @param window - Main window whose renderer is repaired.
-   */
-  const resetRendererRecovery = (window: BrowserWindow): void => {
-    rendererRecovery?.stop()
-    rendererRecovery = new DesktopRendererRecovery({
-      available: () => !quitting && !shuttingDown && !recovery.active && mainWindow === window
-        && !window.isDestroyed() && backend.state.phase !== 'error',
-      reload: () => navigateMain(applicationUrl, 'recovery'),
-      exhausted: (detail) => {
-        reportFatal(new Error(`Renderer recovery exhausted after ${rendererHealthy ? 'a mounted' : 'an unmounted'} page: ${detail}`), 'renderer')
-      },
-      healthy: () => { rendererHealthy = true },
-      record: (event, fields) => {
-        // The crash report already carries the last navigation and console lines; these events explain them.
-        rendererConsole.push(`${event} ${JSON.stringify(fields)}`)
-        diagnostics.record({ source: 'renderer.recovery', event, level: event === 'render.failed' ? 'warn' : 'info', fields })
-      },
-    })
-  }
-  /**
-   * Repair the main window after a load, preload, or process failure.
-   * @param window - Window that failed.
-   * @param error - What the failure reported.
-   */
-  const failRenderer = (window: BrowserWindow, error: unknown): void => {
-    if (quitting || shuttingDown || recovery.active || mainWindow !== window || window.isDestroyed()) return
-    rendererRecovery?.fail(error instanceof Error ? error.message : String(error))
-  }
   const createMainWindow = (): BrowserWindow => {
     const window = createWindow(appPreload, false, true)
     mainWindow = window
     browserGuests.bind(window, (guest, name) => shortcuts.attachGuest(window, guest, name))
     shortcuts.attach(window)
-    resetRendererRecovery(window)
-    rendererHealthy = false
     window.on('focus', automaticCheck)
     // Closing hides: the page and the Host keep running, and the next show resumes the same document.
     window.on('close', (event) => {
@@ -1584,50 +1439,23 @@ async function main(): Promise<void> {
     }
     window.on('closed', () => {
       if (mainWindow !== window) return
-      rendererRecovery?.stop()
       mainWindow = undefined
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
     })
     window.webContents.on('console-message', (details) => {
       if (details.level !== 'error') return
       rendererConsole.push(`${details.sourceId}:${String(details.lineNumber)} ${details.message}`)
-      diagnostics.record({ source: 'renderer.console', event: 'error', level: 'error',
-        message: `${details.sourceId}:${String(details.lineNumber)} ${details.message}` })
     })
     window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       if (isMainFrame && code !== -3 && !quitting && !window.isDestroyed()) {
-        failRenderer(window, new Error(`Desktop page failed to load: ${url} (${String(code)}: ${description})`))
+        reportFatal(new Error(`Desktop page failed to load: ${url} (${String(code)}: ${description})`), 'renderer')
       }
     })
     window.webContents.on('preload-error', (_event, _path, error) => {
-      if (!quitting && !window.isDestroyed()) failRenderer(window, error)
+      if (!quitting && !window.isDestroyed()) reportFatal(error, 'renderer')
     })
     // Only a committed cross-document navigation replaces the document; cancelled, intercepted, and same-document
     // navigations keep its textures.
-    window.webContents.on('did-start-navigation', (_details, _url, inPlace, isMain) => {
-      if (!isMain || inPlace || mainWindow !== window) return
-      const cause = pendingNavigationCause ?? 'page'
-      pendingNavigationCause = undefined
-      rendererRecovery?.navigating(cause)
-    })
-    window.webContents.on('did-finish-load', () => {
-      if (mainWindow !== window) return
-      rendererRecovery?.loaded()
-      // The readiness deadline starts only once the Host has supplied this document's boot data.
-      if (backend.state.phase === 'ready') rendererRecovery?.booted()
-    })
-    // Chromium reports a main window that stopped answering input, and again once it answers.
-    let unresponsiveAt: number | undefined
-    window.on('unresponsive', () => {
-      if (quitting || mainWindow !== window || unresponsiveAt !== undefined) return
-      unresponsiveAt = Date.now()
-      rendererConsole.push('window.unresponsive')
-    })
-    window.on('responsive', () => {
-      if (quitting || mainWindow !== window || unresponsiveAt === undefined) return
-      rendererConsole.push(`window.responsive ${String(Date.now() - unresponsiveAt)}ms`)
-      unresponsiveAt = undefined
-    })
     window.webContents.on('did-navigate', () => {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup after navigation failed', error) })
     })
@@ -1635,7 +1463,7 @@ async function main(): Promise<void> {
       void textures.reset().catch((error: unknown) => { console.error('Shared texture cleanup failed', error) })
       navigation = undefined
       if (!quitting && !window.isDestroyed() && details.reason !== 'clean-exit') {
-        failRenderer(window, new Error(`Desktop renderer exited: ${details.reason}`))
+        reportFatal(new Error(`Desktop renderer exited: ${details.reason}`), 'renderer')
       }
     })
     return window
@@ -1643,7 +1471,7 @@ async function main(): Promise<void> {
   const enterWorkspace = async ({ activate = true }: { activate?: boolean } = {}): Promise<void> => {
     if (quitting) return
     const window = mainWindow ?? createMainWindow()
-    await navigateMain(applicationUrl, 'open')
+    await navigateMain(applicationUrl)
     if (isQuitting() || recovery.active || window.isDestroyed()) return
     if (process.platform === 'win32') window.setBackgroundColor(chromeFallbackFill())
     if (activate) window.show()
@@ -1743,7 +1571,7 @@ async function main(): Promise<void> {
     const window = welcomeWindow ?? mainWindow
     if (window === undefined || window.isDestroyed()) {
       try { createMainWindow() } catch (error) { reportFatal(error, 'main'); return }
-      void (backend.state.phase === 'ready' ? openInitialWindow() : navigateMain(applicationUrl, 'open')).catch((error: unknown) => { reportFatal(error, 'main') })
+      void (backend.state.phase === 'ready' ? openInitialWindow() : navigateMain(applicationUrl)).catch((error: unknown) => { reportFatal(error, 'main') })
       return
     }
     // Startup and sign-out select the visible window before activation may reveal the workspace.
@@ -1814,12 +1642,10 @@ async function main(): Promise<void> {
   })
 
   mainWindow = createMainWindow()
-  // The rolling sample is the only evidence of a page that stops answering later.
-  rendererEvidence.start()
   // Reveal the official boot page immediately; the backend keeps starting in the background and the
   // same navigation promise is reused by reconcileBackend, so the placeholder and the real load share
   // one navigation.
-  void navigateMain(applicationUrl, 'open').catch((error: unknown) => { reportFatal(error, 'main') })
+  void navigateMain(applicationUrl).catch((error: unknown) => { reportFatal(error, 'main') })
   mainWindow.show()
   if (typeof manifest !== 'object' || manifest === null) throw new Error('desktop policy: invalid application manifest')
   const developmentPolicy = app.isPackaged ? undefined : process.env.DSH_DESKTOP_MANDATORY_UPDATE_CONFIG

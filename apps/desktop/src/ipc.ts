@@ -3,7 +3,7 @@ import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions
 
 export type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopChannelBridge, DesktopChannelState } from '@deepseek-ai/dsh-client-ui-settings-general/types'
-import type { DesktopDiagnosticsBridge, DesktopPermissionsBridge, DesktopServiceBridge } from '@deepseek-ai/dsh-client-ui-settings-general/types'
+import type { DesktopServiceBridge } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
@@ -43,15 +43,8 @@ export const DESKTOP_IPC = {
   updatesStatus: 'dsh-desktop:updates-status',
   updatesOpen: 'dsh-desktop:updates-open',
   updatesPresentation: 'dsh-desktop:updates-presentation',
-  serviceReloadRenderer: 'dsh-desktop:service-reload-renderer',
   serviceRestart: 'dsh-desktop:service-restart',
   serviceRestartApplication: 'dsh-desktop:service-restart-application',
-  rendererHealthy: 'dsh-desktop:renderer-healthy',
-  diagnosticsExport: 'dsh-desktop:diagnostics-export',
-  diagnosticsOpenFolder: 'dsh-desktop:diagnostics-open-folder',
-  permissionsQuery: 'dsh-desktop:permissions-query',
-  permissionsRequest: 'dsh-desktop:permissions-request',
-  permissionsOpenSettings: 'dsh-desktop:permissions-open-settings',
   nativeThemeSet: 'dsh-desktop:native-theme-set',
   windowFullscreen: 'dsh-desktop:window-fullscreen',
   windowsAppearance: 'dsh-desktop:windows-appearance',
@@ -129,16 +122,6 @@ export interface DshDesktopProductApi {
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
   }
   readonly service: DesktopServiceBridge
-  /** Metadata-only health report from the mounted shell, used by the renderer repair loop. */
-  readonly renderer?: DesktopRendererBridge
-  readonly permissions: DesktopPermissionsBridge
-  /** Diagnostics export owned by the main process; the file never leaves this machine. */
-  readonly diagnostics?: DesktopDiagnosticsBridge
-}
-
-/** The one status a mounted shell reports about itself. */
-export interface DesktopRendererBridge {
-  report(status: 'healthy'): Promise<void>
 }
 
 /** Scheme of Desktop-owned application documents. */

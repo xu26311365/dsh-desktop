@@ -28,46 +28,10 @@ export interface DesktopUpdatePresentation {
 
 /** Shell-owned restart operations; both destroy the Host generation the page is connected to. */
 export interface DesktopServiceBridge {
-  /** @returns After the shell reloaded the application document. */
-  reloadRenderer(): Promise<void>
   /** @returns After the shell relaunched the Host and reopened the application URL. */
   restart(): Promise<void>
   /** @returns After the shell requested its own relaunch. */
   restartApplication(): Promise<void>
-}
-
-/** Shell-owned diagnostics export; the written file stays on this machine. */
-export interface DesktopDiagnosticsBridge {
-  /** @returns The absolute path of the export, revealed in the file manager. */
-  export(): Promise<string>
-  /** @returns After the shell opened the folder that holds the diagnostics history. */
-  openFolder(): Promise<void>
-}
-
-
-/** Native permission kinds the desktop shell reports; a browser page has none. */
-export type DesktopPermission = 'microphone' | 'screen' | 'accessibility'
-
-/** OS grant state; `unknown` never implies a grant. */
-export type DesktopPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
-
-/** One permission's state and which remedies the OS offers. */
-export interface DesktopPermissionSnapshot {
-  readonly permission: DesktopPermission
-  readonly status: DesktopPermissionStatus
-  /** The OS can still ask, or prompt through a first attempt. */
-  readonly canRequest: boolean
-  readonly canOpenSettings: boolean
-}
-
-/** Shell-owned permission control; every verb needs a user gesture. */
-export interface DesktopPermissionsBridge {
-  /** @returns the current OS state without prompting. */
-  query(permission: DesktopPermission): Promise<DesktopPermissionSnapshot>
-  /** @returns the state after the shell asked the OS to grant it. */
-  request(permission: DesktopPermission): Promise<DesktopPermissionSnapshot>
-  /** @returns after the shell opened the matching system settings pane. */
-  openSettings(permission: DesktopPermission): Promise<void>
 }
 
 /** Optional carrier API; it cannot select artifacts or authorize installation. */

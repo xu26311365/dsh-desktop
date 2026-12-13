@@ -134,7 +134,6 @@
     { "path": "./packages/client/ui-chat/tsconfig.client.json" },
     { "path": "./packages/client/ui-conversation/tsconfig.client.json" },
     { "path": "./packages/client/ui-tool/tsconfig.client.json" },
-    { "path": "./packages/client/ui-topbar-restart/tsconfig.client.json" },
     { "path": "./packages/client/ui-sidechat-guide/tsconfig.client.json" },
     { "path": "./packages/client/ui-deliverables/tsconfig.client.json" },
     { "path": "./packages/client/ui-workflow-run" },
