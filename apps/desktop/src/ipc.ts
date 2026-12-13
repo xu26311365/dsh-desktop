@@ -3,7 +3,7 @@ import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions
 
 export type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopChannelBridge, DesktopChannelState } from '@deepseek-ai/dsh-client-ui-settings-general/types'
-import type { DesktopServiceBridge } from '@deepseek-ai/dsh-client-ui-settings-general/types'
+import type { DesktopPermissionsBridge, DesktopServiceBridge } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-client-shortcuts/protocol'
 import type { IpcMainInvokeEvent } from 'electron'
 import type { DesktopBrowserBridge } from '@deepseek-ai/dsh-client-ui-sidebar-browser/types'
@@ -46,6 +46,9 @@ export const DESKTOP_IPC = {
   serviceReloadRenderer: 'dsh-desktop:service-reload-renderer',
   serviceRestart: 'dsh-desktop:service-restart',
   serviceRestartApplication: 'dsh-desktop:service-restart-application',
+  permissionsQuery: 'dsh-desktop:permissions-query',
+  permissionsRequest: 'dsh-desktop:permissions-request',
+  permissionsOpenSettings: 'dsh-desktop:permissions-open-settings',
   nativeThemeSet: 'dsh-desktop:native-theme-set',
   windowFullscreen: 'dsh-desktop:window-fullscreen',
   windowsAppearance: 'dsh-desktop:windows-appearance',
@@ -123,6 +126,7 @@ export interface DshDesktopProductApi {
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
   }
   readonly service: DesktopServiceBridge
+  readonly permissions: DesktopPermissionsBridge
 }
 
 /** Scheme of Desktop-owned application documents. */

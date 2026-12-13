@@ -36,6 +36,32 @@ export interface DesktopServiceBridge {
   restartApplication(): Promise<void>
 }
 
+
+/** Native permission kinds the desktop shell reports; a browser page has none. */
+export type DesktopPermission = 'microphone' | 'screen' | 'accessibility'
+
+/** OS grant state; `unknown` never implies a grant. */
+export type DesktopPermissionStatus = 'not-determined' | 'granted' | 'denied' | 'restricted' | 'unknown'
+
+/** One permission's state and which remedies the OS offers. */
+export interface DesktopPermissionSnapshot {
+  readonly permission: DesktopPermission
+  readonly status: DesktopPermissionStatus
+  /** The OS can still ask, or prompt through a first attempt. */
+  readonly canRequest: boolean
+  readonly canOpenSettings: boolean
+}
+
+/** Shell-owned permission control; every verb needs a user gesture. */
+export interface DesktopPermissionsBridge {
+  /** @returns the current OS state without prompting. */
+  query(permission: DesktopPermission): Promise<DesktopPermissionSnapshot>
+  /** @returns the state after the shell asked the OS to grant it. */
+  request(permission: DesktopPermission): Promise<DesktopPermissionSnapshot>
+  /** @returns after the shell opened the matching system settings pane. */
+  openSettings(permission: DesktopPermission): Promise<void>
+}
+
 /** Optional carrier API; it cannot select artifacts or authorize installation. */
 export interface DesktopUpdateBridge {
   readonly channels?: DesktopChannelBridge

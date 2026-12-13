@@ -36,9 +36,10 @@ import { compareGroupOrder } from './group-order.ts'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
-import type { DesktopServiceBridge, DesktopUpdateBridge } from '../types.ts'
+import type { DesktopPermission, DesktopPermissionsBridge, DesktopServiceBridge, DesktopUpdateBridge } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, DesktopChannelToast } from './DesktopChannelRow.tsx'
+import { DesktopPermissions } from './DesktopPermissions.tsx'
 import { DesktopServiceSettings } from './DesktopServiceSettings.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
@@ -58,6 +59,7 @@ interface DesktopCarrier {
   protocolVersion: number
   updates?: DesktopUpdateBridge
   service?: DesktopServiceBridge
+  permissions?: DesktopPermissionsBridge
 }
 
 export type {
@@ -197,6 +199,20 @@ export function apply(ctx: ClientContext): void {
         restartApplication: () => service.restartApplication(),
       }),
     }, DesktopServiceSettings))
+  }
+  const permissionsBridge = carrier?.protocolVersion === 1 ? carrier.permissions : undefined
+  if (permissionsBridge !== undefined) {
+    const permissions = permissionsBridge
+    ctx.slots.inject('settings.general.group', () => ctx.slots.register({
+      name: 'settings.general.group', id: 'permissions', order: 80, locale: NS,
+      label: () => t('general.group.permissions'),
+      children: {},
+      inject: () => ({
+        readPermission: (permission: DesktopPermission) => permissions.query(permission),
+        requestPermission: (permission: DesktopPermission) => permissions.request(permission),
+        openPermissionSettings: (permission: DesktopPermission) => permissions.openSettings(permission),
+      }),
+    }, DesktopPermissions))
   }
   // The shared ConfigForm mirror updates after document commits and reconnects.
   const documentController = ctx.remote.$host.isLoopback

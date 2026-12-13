@@ -26,10 +26,13 @@ import {
   protocol,
   session,
   shell,
+  systemPreferences,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
 } from 'electron'
+import { DesktopPermissions } from './permissions.ts'
+import type { DesktopPermissionStatus } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import { resolveDesktopPaths } from './paths.ts'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
@@ -1050,6 +1053,34 @@ async function main(): Promise<void> {
     assertProductSender(event)
     app.relaunch()
     quitWithoutConfirmation()
+  })
+  const permissions = new DesktopPermissions({
+    platform: process.platform,
+    // Electron's Windows typings omit 'screen'; macOS reports it and Windows has no screen grant to read.
+    mediaStatus: (kind) => {
+      if (kind === 'microphone') return systemPreferences.getMediaAccessStatus('microphone')
+      if (process.platform !== 'darwin') return 'unknown'
+      return (systemPreferences.getMediaAccessStatus as (type: string) => DesktopPermissionStatus)('screen')
+    },
+    accessibilityTrusted: () => systemPreferences.isTrustedAccessibilityClient(false),
+    // Screen capture has no ask call: macOS prompts on the first capture attempt, and Windows owns the grant.
+    askMedia: async (kind) => {
+      if (kind === 'microphone') await systemPreferences.askForMediaAccess('microphone')
+    },
+    promptAccessibility: () => { systemPreferences.isTrustedAccessibilityClient(true) },
+    openExternal: async (url) => { await shell.openExternal(url) },
+  })
+  ipcMain.handle(DESKTOP_IPC.permissionsQuery, (event, permission: unknown) => {
+    assertProductSender(event)
+    return permissions.query(permission)
+  })
+  ipcMain.handle(DESKTOP_IPC.permissionsRequest, (event, permission: unknown) => {
+    assertProductSender(event)
+    return permissions.request(permission)
+  })
+  ipcMain.handle(DESKTOP_IPC.permissionsOpenSettings, async (event, permission: unknown) => {
+    assertProductSender(event)
+    await permissions.openSettings(permission)
   })
 
   let configurationPrompt: Promise<void> | undefined
