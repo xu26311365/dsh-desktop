@@ -36,9 +36,11 @@ import { compareGroupOrder } from './group-order.ts'
 import { createSettingsShellStore } from './shell-store.ts'
 import { SettingsRoot } from './SettingsRoot.tsx'
 import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
-import type { DesktopUpdateBridge } from '../types.ts'
+import type { DesktopNetworkProxyBridge, DesktopNetworkProxyState, DesktopUpdateBridge } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, DesktopChannelToast } from './DesktopChannelRow.tsx'
+import { DesktopNetworkProxySource } from './network-proxy-source.ts'
+import { NetworkProxyRow } from './NetworkProxyRow.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
 import { GeneralSection, type GeneralSectionInjected } from './GeneralSection.tsx'
@@ -119,7 +121,11 @@ export function apply(ctx: ClientContext): void {
   }, CurrentVersionRow))
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'ui-settings-general: dictionaries')
   const connection = ctx.get('connection') as ConnectionHandle
-  const carrier = (globalThis as typeof globalThis & { dshDesktop?: { protocolVersion: number; updates?: DesktopUpdateBridge } }).dshDesktop
+  const carrier = (globalThis as typeof globalThis & { dshDesktop?: {
+    protocolVersion: number
+    updates?: DesktopUpdateBridge
+    networkProxy?: DesktopNetworkProxyBridge
+  } }).dshDesktop
   const desktopUpdate = new DesktopUpdateSource(carrier?.protocolVersion === 1 ? carrier.updates : undefined)
   ctx.effect(() => () => { desktopUpdate.dispose() }, 'ui-settings-general: desktop update carrier')
   const channelBridge = carrier?.protocolVersion === 1 ? carrier.updates?.channels : undefined
@@ -136,6 +142,18 @@ export function apply(ctx: ClientContext): void {
       inject: () => ({ hooks: { channel: desktopChannel.store },
         dismiss: (sequence: number) => { desktopChannel.dismissNotice(sequence) }, openConfiguration: () => { desktopUpdate.open() } }),
     }, DesktopChannelToast))
+  }
+  const networkProxyBridge = carrier?.protocolVersion === 1 ? carrier.networkProxy : undefined
+  if (networkProxyBridge !== undefined) {
+    const networkProxy = new DesktopNetworkProxySource(networkProxyBridge)
+    ctx.effect(() => () => { networkProxy.dispose() }, 'ui-settings-general: desktop network proxy')
+    ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+      name: 'settings.general.item', id: 'network-proxy', order: 20, locale: NS,
+      inject: () => ({
+        hooks: { networkProxy: networkProxy.store },
+        save: (value: DesktopNetworkProxyState) => networkProxy.save(value),
+      }),
+    }, NetworkProxyRow))
   }
 
   ctx.slots.inject('sidebar.toggle.badge', () => ctx.slots.register({

@@ -28,6 +28,8 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { resolveDesktopPaths } from './paths.ts'
+import { readNetworkProxy, saveNetworkProxy } from './network-proxy.ts'
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import { DesktopProjectManager } from './project-manager.ts'
 import { createDesktopSharedTextures } from './shared-texture/main.ts'
 import { DesktopHostFatalError, DesktopHostProcess, DesktopHostUncleanExitError } from './host-process.ts'
@@ -49,8 +51,8 @@ import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
 import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
-  import { openWelcomeWindow } from './welcome-window.ts'
-  import { WELCOME_IPC } from './welcome-api.ts'
+import { openWelcomeWindow } from './welcome-window.ts'
+import { WELCOME_IPC } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
@@ -982,6 +984,15 @@ async function main(): Promise<void> {
     assertProductSender(event)
     return changeChannel('nightly', true)
   })
+  ipcMain.handle(DESKTOP_IPC.networkProxyGet, (event) => {
+    assertProductSender(event)
+    return readNetworkProxy(resolveDshHome())
+  })
+  ipcMain.handle(DESKTOP_IPC.networkProxySet, (event, value: unknown) => {
+    assertProductSender(event)
+    const request = typeof value === 'object' && value !== null ? value as { proxy?: unknown; noProxy?: unknown } : {}
+    return saveNetworkProxy(resolveDshHome(), request)
+  })
   ipcMain.handle(DESKTOP_IPC.updatesStatus, (event) => {
     assertProductSender(event)
     return updatePresentation(updates.state)
@@ -1476,13 +1487,13 @@ async function main(): Promise<void> {
       welcomeWindow.focus()
       return Promise.resolve()
     }
-     openingWelcome ??= (async () => {
-       welcomeWindow = await openWelcomeWindow(locale, {
-          analytics: track,
-          analyticsEnabled: () => Promise.resolve(analyticsEnabled),
-          // The notice channel stays contractually available; sign-out and expiry no longer raise one.
-          takeNotice: () => Promise.resolve(undefined),
-          startSignIn: async () => {
+    openingWelcome ??= (async () => {
+      welcomeWindow = await openWelcomeWindow(locale, {
+        analytics: track,
+        analyticsEnabled: () => Promise.resolve(analyticsEnabled),
+        // The notice channel stays contractually available; sign-out and expiry no longer raise one.
+        takeNotice: () => Promise.resolve(undefined),
+        startSignIn: async () => {
           if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
           return welcomeBackend.account.start(desktopClientMetadata(locale.id))
         },

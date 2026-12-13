@@ -74,3 +74,27 @@ export interface DesktopChannelBridge {
    */
   subscribe(listener: (state: DesktopChannelState) => void): () => void
 }
+
+/** Explicit proxy configuration the shell keeps in the Harness home `.env`, whose real environment wins. */
+export interface DesktopNetworkProxyState {
+  /** HTTP and HTTPS proxy URL; empty lets the launch environment decide. */
+  readonly proxy: string
+  /** Comma-separated hosts that bypass the proxy; empty bypasses only the loopback defaults. */
+  readonly noProxy: string
+}
+
+/** Outcome of one save; a rejected value never reaches the file. */
+export type DesktopNetworkProxySaveResult =
+  | { readonly kind: 'saved'; readonly state: DesktopNetworkProxyState }
+  | { readonly kind: 'failed'; readonly state: DesktopNetworkProxyState; readonly reason: 'format' | 'save' }
+
+/** Proxy fields on the General page; validation, persistence, and file ownership stay in Electron. */
+export interface DesktopNetworkProxyBridge {
+  /** @returns The stored proxy configuration, without touching an unrelated `.env` key. */
+  get(): Promise<DesktopNetworkProxyState>
+  /**
+   * @param value - the two fields as typed.
+   * @returns the saved configuration or the rejection reason.
+   */
+  set(value: DesktopNetworkProxyState): Promise<DesktopNetworkProxySaveResult>
+}
