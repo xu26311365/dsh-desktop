@@ -43,6 +43,7 @@ export const DESKTOP_IPC = {
   updatesStatus: 'dsh-desktop:updates-status',
   updatesOpen: 'dsh-desktop:updates-open',
   updatesPresentation: 'dsh-desktop:updates-presentation',
+  serviceReloadRenderer: 'dsh-desktop:service-reload-renderer',
   serviceRestart: 'dsh-desktop:service-restart',
   serviceRestartApplication: 'dsh-desktop:service-restart-application',
   nativeThemeSet: 'dsh-desktop:native-theme-set',

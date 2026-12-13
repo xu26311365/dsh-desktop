@@ -1038,6 +1038,10 @@ async function main(): Promise<void> {
     assertProductSender(event)
     await openUpdatePrompt()
   })
+  ipcMain.handle(DESKTOP_IPC.serviceReloadRenderer, (event) => {
+    assertProductSender(event)
+    mainWindow?.webContents.reload()
+  })
   ipcMain.handle(DESKTOP_IPC.serviceRestart, async (event) => {
     assertProductSender(event)
     await restartHost()

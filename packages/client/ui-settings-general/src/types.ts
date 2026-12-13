@@ -28,6 +28,8 @@ export interface DesktopUpdatePresentation {
 
 /** Shell-owned restart operations; both destroy the Host generation the page is connected to. */
 export interface DesktopServiceBridge {
+  /** @returns After the shell reloaded the application document. */
+  reloadRenderer(): Promise<void>
   /** @returns After the shell relaunched the Host and reopened the application URL. */
   restart(): Promise<void>
   /** @returns After the shell requested its own relaunch. */
