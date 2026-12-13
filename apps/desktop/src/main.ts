@@ -49,8 +49,8 @@ import { DesktopFatalRecovery } from './fatal-recovery.ts'
 import { pruneCrashReports, RendererConsoleTail, writeCrashReport, type CrashReportSource } from './crash-report.ts'
 import { OperationJournal } from './operation-journal.ts'
 import { runOperationReportJob, type OperationReportJobResult } from './operation-report-job.ts'
-  import { openWelcomeWindow } from './welcome-window.ts'
-  import { WELCOME_IPC } from './welcome-api.ts'
+import { openWelcomeWindow } from './welcome-window.ts'
+import { WELCOME_IPC } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
@@ -703,6 +703,23 @@ async function main(): Promise<void> {
     return startup
   }
 
+  let restartingHost: Promise<void> | undefined
+  const restartHost = (): Promise<void> => {
+    restartingHost ??= (async () => {
+      if (quitting) return
+      await backend.stop()
+      await backend.start(prepareHostEnvironment)
+      // A replacement Host can have a new port, cookie, or boot injections even at the same URL.
+      navigation = undefined
+      await navigateMain(applicationUrl)
+      if (backend.host !== undefined) updateJournal?.action('workspace-ready')
+    })().catch((error: unknown) => {
+      reportFatal(error, 'host')
+      throw error
+    }).finally(() => { restartingHost = undefined })
+    return restartingHost
+  }
+
   const manifest: unknown = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'))
   const defaultChannel = typeof manifest === 'object' && manifest !== null
     && 'dshDesktopUpdateChannel' in manifest && manifest.dshDesktopUpdateChannel === 'develop' ? 'develop' : 'stable'
@@ -1017,6 +1034,15 @@ async function main(): Promise<void> {
   ipcMain.handle(DESKTOP_IPC.updatesOpen, async (event) => {
     assertProductSender(event)
     await openUpdatePrompt()
+  })
+  ipcMain.handle(DESKTOP_IPC.serviceRestart, async (event) => {
+    assertProductSender(event)
+    await restartHost()
+  })
+  ipcMain.handle(DESKTOP_IPC.serviceRestartApplication, (event) => {
+    assertProductSender(event)
+    app.relaunch()
+    quitWithoutConfirmation()
   })
 
   let configurationPrompt: Promise<void> | undefined
@@ -1476,13 +1502,13 @@ async function main(): Promise<void> {
       welcomeWindow.focus()
       return Promise.resolve()
     }
-     openingWelcome ??= (async () => {
-       welcomeWindow = await openWelcomeWindow(locale, {
-          analytics: track,
-          analyticsEnabled: () => Promise.resolve(analyticsEnabled),
-          // The notice channel stays contractually available; sign-out and expiry no longer raise one.
-          takeNotice: () => Promise.resolve(undefined),
-          startSignIn: async () => {
+    openingWelcome ??= (async () => {
+      welcomeWindow = await openWelcomeWindow(locale, {
+        analytics: track,
+        analyticsEnabled: () => Promise.resolve(analyticsEnabled),
+        // The notice channel stays contractually available; sign-out and expiry no longer raise one.
+        takeNotice: () => Promise.resolve(undefined),
+        startSignIn: async () => {
           if (welcomeBackend === undefined) throw new Error('desktop welcome: backend unavailable')
           return welcomeBackend.account.start(desktopClientMetadata(locale.id))
         },

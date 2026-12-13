@@ -26,6 +26,14 @@ export interface DesktopUpdatePresentation {
   readonly configurationError?: DesktopChannelState['error']
 }
 
+/** Shell-owned restart operations; both destroy the Host generation the page is connected to. */
+export interface DesktopServiceBridge {
+  /** @returns After the shell relaunched the Host and reopened the application URL. */
+  restart(): Promise<void>
+  /** @returns After the shell requested its own relaunch. */
+  restartApplication(): Promise<void>
+}
+
 /** Optional carrier API; it cannot select artifacts or authorize installation. */
 export interface DesktopUpdateBridge {
   readonly channels?: DesktopChannelBridge

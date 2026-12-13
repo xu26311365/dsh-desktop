@@ -263,6 +263,27 @@ describe('ui-settings-general apply', () => {
     expect(c.ctx.slots.entries('shell.overlay').some(entry => entry.options.id === 'desktop-channel-toast')).toBe(false)
   })
 
+  it('seats a Desktop service-control group whose buttons call the shell', async ({ mock, start }) => {
+    const restart = vi.fn(async () => {})
+    const restartApplication = vi.fn(async () => {})
+    vi.stubGlobal('dshDesktop', { protocolVersion: 1, service: { restart, restartApplication } })
+    onTestFinished(() => { vi.unstubAllGlobals() })
+    const { c } = await client(mock, start)
+    const group = ownEntries(c, 'settings.general.group').find(entry => entry.options.id === 'service')!
+    expect(group.options).toMatchObject({ id: 'service', order: 70 })
+    expect(resolveSlotLabel(group.options.label)).toBe('服务控制')
+    const injected = group.inject!()
+    const restartService = injected.restartService as () => Promise<void>
+    const reboot = injected.restartApplication as () => Promise<void>
+    await restartService()
+    await reboot()
+    expect(restart).toHaveBeenCalledOnce()
+    expect(restartApplication).toHaveBeenCalledOnce()
+    await c.unload(SELF)
+    await c.flush()
+    expect(ownEntries(c, 'settings.general.group').some(entry => entry.options.id === 'service')).toBe(false)
+  }, COLD_BOOT_TIMEOUT_MS)
+
   it('the nav label thunk follows the active locale without re-registration', async ({ mock, start }) => {
     const { c, settings } = await client(mock, start)
     const english = localeView('en', 1)
