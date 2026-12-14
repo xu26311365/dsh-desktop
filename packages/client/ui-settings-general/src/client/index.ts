@@ -39,7 +39,7 @@ import { DesktopUpdateBadge } from './DesktopUpdateIndicator.tsx'
 import type { DesktopServiceBridge, DesktopUpdateBridge } from '../types.ts'
 import { DesktopChannelSource, type DesktopChannelSnapshot } from './desktop-channel-source.ts'
 import { DesktopChannelRow, DesktopChannelToast } from './DesktopChannelRow.tsx'
-import { DesktopServiceSettings } from './DesktopServiceSettings.tsx'
+import { DesktopServiceActions } from './DesktopServiceActions.tsx'
 import { DesktopUpdateSource } from './desktop-update-source.ts'
 import { CloseLabel, HeaderContent, TriggerContent } from './chrome.tsx'
 import { GeneralSection, type GeneralSectionInjected } from './GeneralSection.tsx'
@@ -185,18 +185,17 @@ export function apply(ctx: ClientContext): void {
     label: () => t('general.group.updates'),
     children: { 'settings.general.group.updates.item': { kind: 'list', scope: 'root' } },
   }, UpdatesGroup))
+  // The desktop shell exposes its service lifetimes as header actions, left of the document action.
   const serviceBridge = carrier?.protocolVersion === 1 ? carrier.service : undefined
   if (serviceBridge !== undefined) {
     const service = serviceBridge
-    ctx.slots.inject('settings.general.group', () => ctx.slots.register({
-      name: 'settings.general.group', id: 'service', order: 70, locale: NS,
-      label: () => t('general.group.service'),
-      children: {},
+    ctx.slots.inject('settings.action', () => ctx.slots.register({
+      name: 'settings.action', id: 'service-controls', order: -1, locale: NS,
       inject: () => ({
         restartService: () => service.restart(),
         restartApplication: () => service.restartApplication(),
       }),
-    }, DesktopServiceSettings))
+    }, DesktopServiceActions))
   }
   // The shared ConfigForm mirror updates after document commits and reconnects.
   const documentController = ctx.remote.$host.isLoopback

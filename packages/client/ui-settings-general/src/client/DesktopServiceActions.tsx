@@ -1,11 +1,12 @@
-/** Desktop-only restart controls; the Electron shell owns both service lifetimes. */
+/** Desktop-only restart actions, rendered inline in the settings header beside the document action. */
+
 import { useCallback, useState } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
-import css from './DesktopServiceSettings.module.css'
+import css from './DesktopServiceActions.module.css'
 
-/** Shell operations the General-settings group forwards to Electron. */
-export interface DesktopServiceSettingsInjected {
+/** Shell operations the header exposes to the Electron service lifetimes. */
+export interface DesktopServiceActionsInjected {
   readonly restartService: () => Promise<void>
   readonly restartApplication: () => Promise<void>
 }
@@ -13,12 +14,12 @@ export interface DesktopServiceSettingsInjected {
 type RestartTarget = 'service' | 'application'
 
 /**
- * Render the page/service restart row and its confirmation dialog.
+ * Render the reload, service-restart, and application-restart buttons and their confirmation dialog.
  * @param props - Shell operations and localized copy.
- * @returns The General settings group body.
+ * @returns The header action group.
  */
-export function DesktopServiceSettings({ restartService, restartApplication, t }:
-  PropsRuntime<'settings.general.group'> & PropsLocale<'settings'> & InjectFace<DesktopServiceSettingsInjected>) {
+export function DesktopServiceActions({ restartService, restartApplication, t }:
+  PropsRuntime<'settings.action'> & PropsLocale<'settings'> & InjectFace<DesktopServiceActionsInjected>) {
   const [target, setTarget] = useState<RestartTarget>()
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string>()
@@ -43,25 +44,19 @@ export function DesktopServiceSettings({ restartService, restartApplication, t }
   }, [restartApplication, restartService, t, target])
 
   return <>
-    {failure !== undefined && <div role="alert" className={css.feedback}>{failure}</div>}
-    {status !== undefined && <div role="status" className={css.feedback}>{status}</div>}
-    <div className={css.row} role="group" aria-label={t('desktop.service.title')}>
-      <div className={css.rowText}>
-        <div className={css.title}>{t('desktop.service.title')}</div>
-        <div className={css.description}>{t('desktop.service.description')}</div>
-      </div>
-      <div className={css.actions}>
-        <Button variant="outline" size="sm" disabled={busy} onClick={reload}>
-          {t('desktop.service.reload')}
-        </Button>
-        <Button variant="outline" size="sm" disabled={busy} onClick={requestService}>
-          {t('desktop.service.restartService')}
-        </Button>
-        <Button variant="outline" size="sm" disabled={busy} onClick={requestApplication}>
-          {t('desktop.service.restartApplication')}
-        </Button>
-      </div>
+    <div className={css.actions} role="group" aria-label={t('desktop.service.title')}>
+      <Button variant="outline" size="sm" disabled={busy} onClick={reload}>
+        {t('desktop.service.reload')}
+      </Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={requestService}>
+        {t('desktop.service.restartService')}
+      </Button>
+      <Button variant="outline" size="sm" disabled={busy} onClick={requestApplication}>
+        {t('desktop.service.restartApplication')}
+      </Button>
     </div>
+    {failure === undefined ? null : <span className={css.error} role="alert">{failure}</span>}
+    {status === undefined ? null : <span className={css.status} role="status">{status}</span>}
     <Modal open={target !== undefined} onClose={close} closeLabel={t('desktop.service.cancel')}
       title={t(target === 'application' ? 'desktop.service.confirmApplicationTitle' : 'desktop.service.confirmServiceTitle')}
       description={t(target === 'application' ? 'desktop.service.confirmApplicationBody' : 'desktop.service.confirmServiceBody')}
