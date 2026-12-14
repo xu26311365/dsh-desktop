@@ -31,7 +31,7 @@ jobs:
       DSH_TELEMETRY_DISABLED: '1'
       # Belt and braces for toolchains that still ship the deprecated <experimental/coroutine>.
       CL: /D_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS
-      BUILD_VERSION: 0.2.3-alpha.4.2
+      BUILD_VERSION: 0.2.3-alpha.4.3
     steps:
       - name: Checkout
         uses: actions/checkout@v7.0.1
