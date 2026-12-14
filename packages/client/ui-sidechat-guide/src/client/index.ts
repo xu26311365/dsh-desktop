@@ -29,6 +29,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
 /** Registration identity of this side's tab type and of its body in the tab seat. */
 const GUIDE_ID = '@deepseek-ai/dsh-client-ui-sidechat-guide'
 
+/** Services this plugin reads; without the declaration Cordis refuses every `ctx.locale`-style access. */
+export const inject = ['remote', 'slots', 'locale', 'sessions', 'sidebarRight', 'sidebarRightTabs']
+
 /** Type discriminator of the launcher page the guide card opens. */
 const GUIDE_KIND = 'sidechat-guide'
 
