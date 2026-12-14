@@ -66,12 +66,12 @@ function expectConsumerColors(source: string, palette: Map<string, string>): voi
 }
 
 const lightColors = {
-  background: [245, 247, 250],
-  backing: [202, 210, 219],
-  detail: [202, 210, 219],
-  inset: [237, 240, 244],
-  shadow: [237, 240, 244],
-  surface: [237, 240, 244],
+  background: [223, 232, 245],
+  backing: [169, 183, 199],
+  detail: [169, 183, 199],
+  inset: [215, 225, 239],
+  shadow: [215, 225, 239],
+  surface: [215, 225, 239],
 }
 
 it('preserves the original light artwork colors, including surface-colored insets and shadows', () => {
@@ -80,9 +80,15 @@ it('preserves the original light artwork colors, including surface-colored inset
 
 it.each([false, true])('defines the approved light static steps in the dark=%s palette', (dark) => {
   const palette = definitions(dark)
-  expect(resolveColor(palette, '--dsw-static-neutral-bluish-55')).toEqual([245, 247, 250])
-  expect(resolveColor(palette, '--dsw-static-neutral-bluish-90')).toEqual([237, 240, 244])
-  expect(resolveColor(palette, '--dsw-static-neutral-bluish-310')).toEqual([202, 210, 219])
+  // The light palette was re-anchored on the Cobalt2 ramp (#EAF2FF → #193549), so the
+  // artwork steps that alias it move with the ramp instead of the old neutral values.
+  // The dark palette keeps its own static steps unchanged.
+  const expected = dark
+    ? { 55: [245, 247, 250], 90: [237, 240, 244], 310: [202, 210, 219] }
+    : { 55: [223, 232, 245], 90: [215, 225, 239], 310: [169, 183, 199] }
+  expect(resolveColor(palette, '--dsw-static-neutral-bluish-55')).toEqual(expected[55])
+  expect(resolveColor(palette, '--dsw-static-neutral-bluish-90')).toEqual(expected[90])
+  expect(resolveColor(palette, '--dsw-static-neutral-bluish-310')).toEqual(expected[310])
 })
 
 it('resolves the dark artwork colors through the actual static palette', () => {
