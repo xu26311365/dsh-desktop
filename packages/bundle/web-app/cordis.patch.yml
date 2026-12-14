@@ -341,9 +341,6 @@
     - id: ui-sidebar-right
       name: '@deepseek-ai/dsh-client-ui-sidebar-right'
 
-    - id: ui-sidechat-guide
-      name: '@deepseek-ai/dsh-client-ui-sidechat-guide'
-
 
     - id: office-kit
       name: '@deepseek-ai/dsh-office-kit'
