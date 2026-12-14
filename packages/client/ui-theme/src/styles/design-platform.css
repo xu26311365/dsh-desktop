@@ -227,13 +227,13 @@ body {
   --dsw-alias-chart-system: var(--dsw-static-neutral-bluish-400);
   --dsw-alias-chart-tools: var(--dsw-static-violet-400);
   /* The hover card keeps its original dark surface in both themes. Pin the
-     baseline values so the light palette's ramp replacement cannot tint it. */
-  --dsw-alias-hovercard-bg: rgb(56, 81, 100);
-  --dsw-alias-hovercard-label-primary: rgb(234, 242, 255);
-  --dsw-alias-hovercard-label-secondary: rgb(171, 185, 200);
-  --dsw-alias-hovercard-label-tertiary: rgb(150, 166, 182);
+     upstream values so the light palette's ramp replacement cannot tint it. */
+  --dsw-alias-hovercard-bg: rgb(44, 44, 46);
+  --dsw-alias-hovercard-label-primary: rgb(255, 255, 255);
+  --dsw-alias-hovercard-label-secondary: rgb(207, 211, 214);
+  --dsw-alias-hovercard-label-tertiary: rgb(173, 178, 184);
   --dsw-alias-hovercard-state-done: rgb(167, 139, 250);
-  --dsw-alias-hovercard-state-error: rgb(221, 89, 89);
+  --dsw-alias-hovercard-state-error: rgb(242, 90, 90);
   --dsw-alias-illustration-background: var(--dsw-static-neutral-bluish-55);
   --dsw-alias-illustration-backing: var(--dsw-static-neutral-bluish-310);
   --dsw-alias-illustration-detail: var(--dsw-static-neutral-bluish-310);
