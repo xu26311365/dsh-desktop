@@ -178,7 +178,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-  it.each([false, true])('opens the workspace on first launch and keeps sign-out and credential expiry inside the workspace (Windows update=%s)', async (updated) => {
+it.each([false, true])('opens the workspace on first launch and keeps sign-out and credential expiry inside the workspace (Windows update=%s)', async (updated) => {
   vi.resetModules()
   vi.clearAllMocks()
   state.preference = 'zh'
