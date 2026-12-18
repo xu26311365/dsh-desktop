@@ -1,6 +1,6 @@
 [
   {
-    "label": "About DSH Desktop",
+    "label": "About DeepSeek Harness",
     "role": "about"
   },
   {
@@ -13,6 +13,9 @@
   },
   {
     "type": "separator"
+  },
+  {
+    "label": "Check for Updates…"
   },
   {
     "label": "Manage dsh Command…"
@@ -29,7 +32,7 @@
   },
   {
     "role": "hide",
-    "label": "Hide DSH Desktop"
+    "label": "Hide DeepSeek Harness"
   },
   {
     "role": "hideOthers",
@@ -44,6 +47,6 @@
   },
   {
     "role": "quit",
-    "label": "Quit DSH Desktop"
+    "label": "Quit DeepSeek Harness"
   }
 ]

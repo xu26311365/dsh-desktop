@@ -8,23 +8,6 @@ const MIME: Readonly<Record<string, string>> = {
   '.woff2': 'font/woff2', '.png': 'image/png', '.ico': 'image/x-icon',
 }
 const BOOT = '<script>globalThis.__DSH_BOOT_READY__ = Promise.withResolvers()</script>'
-// Cover both the empty document and the official boot page; normal UI keeps its own palette.
-// The first paint of the shared loading card uses the cobalt2 light palette so the card matches
-// the desktop default theme before any Host theme injection lands (structure copied from the
-// NEXT desktop shell, colors swapped to cobalt2).
-const LOADING_STYLE = `<style id="dsh-next-loading-style">
-html:has(#root:empty), html:has([data-dsh-boot]) { color-scheme: light; background: #EAF2FF !important; }
-body:has(#root:empty), body:has([data-dsh-boot]) { background: #EAF2FF !important; }
-[data-dsh-boot] {
-  background: #EAF2FF !important;
-  --dsw-alias-bg-base: #EAF2FF;
-  --dsw-alias-label-primary: #193549;
-  --dsw-alias-label-secondary: #586E80;
-  --dsw-alias-label-tertiary: #6D8192;
-  --dsw-alias-border-l2: rgb(25 53 73 / 12%);
-  --dsw-alias-brand-primary: #0054A6;
-}
-</style>`
 
 /**
  * Read an application-owned static asset; the index waits for asynchronous Host injections.
@@ -46,7 +29,7 @@ export async function serveWebDocument(request: Request, root: string): Promise<
     throw error
   }
   const content = pathname === '/' || pathname === '/index.html'
-    ? body.toString().replace('<head>', '<head>' + LOADING_STYLE + BOOT) : new Uint8Array(body)
+    ? body.toString().replace('<head>', '<head>' + BOOT) : new Uint8Array(body)
   return new Response(request.method === 'HEAD' ? null : content, {
     headers: { 'content-type': MIME[extname(target)] ?? 'application/octet-stream' },
   })

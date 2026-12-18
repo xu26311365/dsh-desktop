@@ -1,6 +1,6 @@
 [
   {
-    "label": "关于 DSH Desktop",
+    "label": "关于 DeepSeek Harness",
     "role": "about"
   },
   {
@@ -13,6 +13,9 @@
   },
   {
     "type": "separator"
+  },
+  {
+    "label": "检查更新…"
   },
   {
     "label": "管理 dsh 命令…"
@@ -29,7 +32,7 @@
   },
   {
     "role": "hide",
-    "label": "隐藏 DSH Desktop"
+    "label": "隐藏 DeepSeek Harness"
   },
   {
     "role": "hideOthers",
@@ -44,6 +47,6 @@
   },
   {
     "role": "quit",
-    "label": "退出 DSH Desktop"
+    "label": "退出 DeepSeek Harness"
   }
 ]
